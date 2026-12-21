@@ -677,8 +677,12 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .rail button.on { background: var(--primary); color: var(--bg); }
 .rail button.del:hover:not(:disabled) { color: var(--bear); }
 .rail hr { width: 18px; margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
+/* What a hidden rail leaves: a strip that brings it back. */
+.rail-show { display: flex; align-items: center; justify-content: center; flex: 0 0 12px; color: var(--muted); background: var(--surface-2); border-right: 1px solid var(--border); }
+.rail-show:hover { color: var(--primary); background: var(--surface-3); }
+.rail-show svg { flex: none; transform: rotate(-90deg); }
 /* The one rail several charts share, at the workspace's left edge. */
-.workspace > .rail { border: 1px solid var(--border); margin-right: 3px; }
+.workspace > .rail, .workspace > .rail-show { border: 1px solid var(--border); margin-right: 3px; }
 .rail .count { font-size: .6875rem; color: var(--dim); }
 /* A group of tools: its button, and on its corner a mark that opens the group's list. */
 .rail .rgroup { position: relative; flex: none; }

@@ -377,8 +377,8 @@ export type ToWorker =
   | { t: 'span'; id: string; from: number; to: number }
   /** `shift`: held, so lines being drawn stay level. `ctrl` (or Cmd): a weak magnet while held. */
   | { t: 'pointer'; id: string; kind: PointerKind; x: number; y: number; button: number; shift?: boolean; ctrl?: boolean; touch?: boolean }
-  /** `all`: Alt held, every chart takes the zoom. */
-  | { t: 'wheel'; id: string; x: number; y: number; dx: number; dy: number; all?: boolean }
+  /** `all`: Alt+Shift held, every chart takes the zoom. `pin`: Alt held, the zoom is about the pointer. */
+  | { t: 'wheel'; id: string; x: number; y: number; dx: number; dy: number; all?: boolean; pin?: boolean }
   /** What the chart draws now, and the zoom (pixels a bar) and right offset (bars) the panel saved for it; NaN: none. */
   | { t: 'view'; id: string; kind: ViewKind; spacing: number; right: number }
   /** The reader's default view for what the chart draws now, which a double-click on the time axis goes to; NaN: none. */

@@ -157,15 +157,50 @@ export const MAGNET_TIP: Record<MagnetMode, string> = {
   strong: 'Strong magnet (Alt+G) — anchors always take the nearest open, high, low or close. Click to turn it off',
 };
 
+/** The rail is put away from its right-click menu; the strip left in its place brings it back. */
+const [railHidden, setRailHidden] = createSignal(readPref('railHidden') === '1');
+const hideRail = (hide: boolean) => {
+  setRailHidden(hide);
+  writePref('railHidden', hide ? '1' : '0');
+  setFlyout(null);
+};
+
 /** `target`: the chart the undo, delete and clear act on — its own, or the one in use. */
 export function DrawingRail(props: { target: () => ChartController | undefined }) {
+  return (
+    <Show when={railHidden()} fallback={<Rail target={props.target} />}>
+      <button class="rail-show" aria-label={tl('Show drawing tools')} data-tip="Show drawing tools" onClick={() => hideRail(false)}>
+        <Icon name="chevron" size={10} />
+      </button>
+    </Show>
+  );
+}
+
+function Rail(props: { target: () => ChartController | undefined }) {
   useDismiss(flyout, () => setFlyout(null));
   /** This rail, so a chart's own rail and another's open their lists apart. */
   const rail = {};
   const offline = () => props.target()?.offline() ?? null;
   const count = () => props.target()?.drawingCount() ?? 0;
   return (
-    <div class="rail">
+    <div
+      class="rail"
+      onContextMenu={(e) => {
+        // Lock and Hide open their own lists.
+        if (e.defaultPrevented || (e.target as Element).closest('.menu')) return;
+        e.preventDefault();
+        setFlyout({ rail, group: 'rail', x: e.clientX, y: Math.min(e.clientY, innerHeight - 48) });
+      }}
+    >
+      <Show when={flyout()?.group === 'rail' && flyout()?.rail === rail && flyout()}>
+        {(at) => (
+          <div class="menu rflyout" style={{ left: `${at().x}px`, top: `${at().y}px` }} onPointerDown={(e) => e.stopPropagation()}>
+            <button onClick={() => hideRail(true)}>
+              <span class="grow">{tl('Hide drawing tools')}</span>
+            </button>
+          </div>
+        )}
+      </Show>
       <button classList={{ on: armedTool() === '' }} data-tip={toolTip(TOOLS[0]!)} onClick={() => setArmedTool('')}>
         <Icon name="pointer" />
       </button>

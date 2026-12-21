@@ -4552,7 +4552,7 @@ impl Chart {
             Drag::TimeAxis { last_x } => {
                 // Pulling the dates left stretches the bars, pushing them right
                 // squeezes them.
-                let at = self.zoom_anchor(self.plot_width());
+                let at = self.zoom_anchor(self.plot_width(), false);
                 self.time.zoom_at(at, (f64::from(last_x - x) * 0.01).exp());
                 self.drag = Drag::TimeAxis { last_x: x };
             }
@@ -4967,13 +4967,15 @@ impl Chart {
     }
 
     /// Returns whether the wheel was used, so the page knows not to scroll.
-    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
+    /// `pin`: zoom about the pointer even while the newest bar is on screen.
+    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, pin: bool) -> bool {
         if self.tool.is_some() {
             return false;
         }
         self.span = None;
         let used = match self.zone(x, y) {
-            Zone::PriceAxis(p) => {
+            // A sideways wheel has nothing to scale, and must not turn autoscale off.
+            Zone::PriceAxis(p) if dy != 0.0 => {
                 // The same scaling as dragging the axis, without a limit: scrolling
                 // up narrows the range, down widens it. Autoscale turns off.
                 self.zoom_price(p, (f64::from(dy) * 0.002).exp());
@@ -4983,7 +4985,7 @@ impl Chart {
                 if dx.abs() > dy.abs() {
                     self.time.pan(f64::from(-dx));
                 } else {
-                    let at = self.zoom_anchor(x);
+                    let at = self.zoom_anchor(x, pin);
                     self.time.zoom_at(at, (-f64::from(dy) * 0.002).exp());
                 }
                 true
@@ -5077,11 +5079,11 @@ impl Chart {
 
     /// Where a zoom holds still: the newest bar while it is on screen, so zooming
     /// out brings in history and zooming in keeps the space after it the same
-    /// width; scrolled back, the pointer.
-    fn zoom_anchor(&self, pointer_x: f32) -> f64 {
+    /// width; scrolled back or pinned, the pointer.
+    fn zoom_anchor(&self, pointer_x: f32, pin: bool) -> f64 {
         let plot_w = f64::from(self.plot_width());
         let newest = self.time.x(self.time.bars.saturating_sub(1) as f64);
-        if self.time.bars > 0 && (0.0..=plot_w).contains(&newest) { newest } else { f64::from(pointer_x).within(0.0, plot_w) }
+        if !pin && self.time.bars > 0 && (0.0..=plot_w).contains(&newest) { newest } else { f64::from(pointer_x).within(0.0, plot_w) }
     }
 
     /// The bar slot under `x` — past either end of the data too, so the crosshair
@@ -5514,7 +5516,7 @@ mod tests {
         c.render(1_800_000_000_000);
         assert!((c.time.x(100.0) - x0).abs() < 1.0 && (c.time.x(140.0) - x1).abs() < 1.0, "framed again as the bars came");
         // Until the reader takes the view: then it is theirs.
-        c.wheel(400.0, 200.0, 0.0, -120.0);
+        c.wheel(400.0, 200.0, 0.0, -120.0, false);
         c.set_candles(candles(1300));
         c.render(1_800_000_000_000);
         assert!((c.time.x(100.0) - x0).abs() > 5.0, "not framed again once the reader zoomed: {} against {x0}", c.time.x(100.0));
@@ -5765,7 +5767,7 @@ mod tests {
         let wide = c.time.bar_spacing;
         assert!(tall <= wide * 1.001, "a row no taller than a column is wide: {tall} × {wide}");
         // Zoomed in, the range opens up with it, so rows grow as columns do.
-        c.wheel(c.time.width as f32 / 2.0, 100.0, 0.0, -120.0);
+        c.wheel(c.time.width as f32 / 2.0, 100.0, 0.0, -120.0, false);
         c.render(1_800_000_000_000);
         let scale = c.panes[0].scale;
         assert!((scale.y(1_000.0) - scale.y(1_000.0 + row)).abs() <= c.time.bar_spacing * 1.001);
@@ -5946,13 +5948,18 @@ mod tests {
         let mut c = chart();
         let newest = (c.time.bars - 1) as f64;
         let x = c.time.x(newest);
-        assert!(c.wheel(400.0, 200.0, 0.0, 240.0));
+        assert!(c.wheel(400.0, 200.0, 0.0, 240.0, false));
         assert!((c.time.x(newest) - x).abs() < 1e-6, "zooming out keeps the newest bar where it was");
+
+        let before = c.time.logical(400.0);
+        assert!(c.wheel(400.0, 200.0, 0.0, -120.0, true));
+        assert!((c.time.logical(400.0) - before).abs() < 1e-6, "pinned, the bar under the pointer stays");
+        assert!((c.time.x(newest) - x).abs() > 1.0);
 
         c.time.pan(100.0 * c.time.bar_spacing);
         assert!(c.time.right_offset < 0.0);
         let before = c.time.logical(400.0);
-        assert!(c.wheel(400.0, 200.0, 0.0, -120.0));
+        assert!(c.wheel(400.0, 200.0, 0.0, -120.0, false));
         assert!((c.time.logical(400.0) - before).abs() < 1e-6);
     }
 
@@ -5962,7 +5969,7 @@ mod tests {
         let newest = (c.time.bars - 1) as f64;
         let x = c.time.x(newest);
         for _ in 0..40 {
-            c.wheel(300.0, 200.0, 0.0, -240.0);
+            c.wheel(300.0, 200.0, 0.0, -240.0, false);
             c.render(1_800_000_000_000);
         }
         assert!((c.time.bar_spacing - c.time.max_spacing()).abs() < 1e-6);
@@ -5995,14 +6002,14 @@ mod tests {
         let (lo, hi) = c.panes[0].scale.range;
         let axis_x = c.plot_width() + 10.0;
         for _ in 0..40 {
-            assert!(c.wheel(axis_x, 200.0, 0.0, -240.0));
+            assert!(c.wheel(axis_x, 200.0, 0.0, -240.0, false));
             c.render(1_800_000_000_000);
         }
         let (a, b) = c.panes[0].scale.range;
         assert!((b - a) < (hi - lo) * 0.01, "scrolled in to under a hundredth of the range");
         assert!(!c.auto_scale());
         for _ in 0..80 {
-            c.wheel(axis_x, 200.0, 0.0, 240.0);
+            c.wheel(axis_x, 200.0, 0.0, 240.0, false);
             c.render(1_800_000_000_000);
         }
         let (a, b) = c.panes[0].scale.range;
@@ -6022,7 +6029,7 @@ mod tests {
         assert!(hi - lo < 0.01, "fitted to the MACD, span {}", hi - lo);
         let x = c.plot_width() + 10.0;
         let y = c.panes[pane].plot.y + c.panes[pane].plot.h / 2.0;
-        assert!(c.wheel(x, y, 0.0, 240.0));
+        assert!(c.wheel(x, y, 0.0, 240.0, false));
         c.render(1_800_000_000_000);
         let (a, b) = c.panes[pane].scale.range;
         assert!(b - a < (hi - lo) * 2.0, "one notch out, not a jump to a 0.04 floor: {} to {}", hi - lo, b - a);
@@ -6036,7 +6043,7 @@ mod tests {
         let mut c = chart();
         let axis_x = c.plot_width() + 10.0;
         for _ in 0..2000 {
-            c.wheel(axis_x, 200.0, 0.0, -2400.0);
+            c.wheel(axis_x, 200.0, 0.0, -2400.0, false);
         }
         let texts = c.render(1_800_000_000_000).texts.clone();
         let (price, plot_w) = (c.panes[0], c.plot_width());
@@ -6048,7 +6055,7 @@ mod tests {
         assert!(c.frame.positions.iter().all(|v| v.is_finite()));
 
         for _ in 0..2000 {
-            c.wheel(axis_x, 200.0, 0.0, 2400.0);
+            c.wheel(axis_x, 200.0, 0.0, 2400.0, false);
         }
         c.render(1_800_000_000_000);
         let (lo, hi) = c.panes[0].scale.range;
@@ -6663,7 +6670,7 @@ mod tests {
             c.set_candles(candles(6_000));
             c.render(1_800_000_000_000);
             for _ in 0..60 {
-                c.wheel(1_000.0, 200.0, 0.0, 400.0);
+                c.wheel(1_000.0, 200.0, 0.0, 400.0, false);
             }
             c.render(1_800_000_000_000);
             c.time.width / c.time.bar_spacing
@@ -6696,7 +6703,7 @@ mod tests {
         assert_eq!(c.time.bar_spacing, 12.0, "candles keep their width when the plot narrows");
 
         c.set_view_default(Some((20.0, 8.0)));
-        c.wheel(300.0, 200.0, 0.0, 300.0);
+        c.wheel(300.0, 200.0, 0.0, 300.0, false);
         c.render(now);
         let y = (1..600).rev().map(|y| y as f32).find(|y| c.zone(100.0, *y) == Zone::TimeAxis).expect("a time axis");
         c.double_click(100.0, y);

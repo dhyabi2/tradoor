@@ -426,8 +426,8 @@ impl ChartEngine {
         self.chart.double_click(self.chart.chart_x(x), y);
     }
 
-    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
-        self.chart.wheel(self.chart.chart_x(x), y, dx, dy)
+    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, pin: bool) -> bool {
+        self.chart.wheel(self.chart.chart_x(x), y, dx, dy, pin)
     }
 
     pub fn key(&mut self, key: &str) -> bool {

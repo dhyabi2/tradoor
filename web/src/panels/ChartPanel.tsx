@@ -278,7 +278,17 @@ export interface TrainingChart {
 
 /** When the reader last pointed, scrolled or typed: for a second after, a legend follows every frame. */
 let touchedAt = 0;
-for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(type, () => (touchedAt = Date.now()), { capture: true, passive: true });
+/** The Ctrl key itself is down: a wheel's own `ctrlKey` is true for a trackpad's pinch too. */
+let ctrlHeld = false;
+for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'keyup'])
+  addEventListener(
+    type,
+    (e) => {
+      touchedAt = Date.now();
+      if (type !== 'wheel') ctrlHeld = (e as KeyboardEvent).ctrlKey;
+    },
+    { capture: true, passive: true },
+  );
 
 /**
  * Of a phone's two charts (`paired`): `lower`, the second, under the first,
@@ -1017,27 +1027,32 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
      * a few frames: each takes a share of what is left, so it eases out and adds up
      * to the notch. A trackpad's small deltas go straight through either way.
      */
-    const glide = { x: 0, y: 0, dx: 0, dy: 0, all: false, frame: 0 };
+    const glide = { x: 0, y: 0, dx: 0, dy: 0, all: false, pin: false, frame: 0 };
     const glideStep = () => {
       const take = (v: number) => (Math.abs(v) < 1 ? v : v * WHEEL_GLIDE);
       const [dx, dy] = [take(glide.dx), take(glide.dy)];
       glide.dx -= dx;
       glide.dy -= dy;
-      send({ t: 'wheel', id: sid, x: glide.x, y: glide.y, dx, dy, all: glide.all });
+      send({ t: 'wheel', id: sid, x: glide.x, y: glide.y, dx, dy, all: glide.all, pin: glide.pin });
       glide.frame = glide.dx !== 0 || glide.dy !== 0 ? requestAnimationFrame(glideStep) : 0;
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const p = local(e);
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.clientHeight : 1;
-      const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
-      // Alt: every chart takes this one's zoom.
-      const all = e.altKey;
+      let [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
+      // Ctrl pans time. A trackpad's pinch says ctrl too, with no key down: that stays a zoom.
+      if (ctrlHeld && e.ctrlKey && !e.altKey) [dx, dy] = [dx || dy, 0];
+      // Alt zooms about the pointer; with Shift, which may turn the wheel sideways, every chart takes this one's zoom.
+      else if (e.altKey) [dx, dy] = [0, dy || dx];
+      const all = e.altKey && e.shiftKey;
+      const pin = e.altKey && !e.shiftKey;
       if (!smoothZoom() || (Math.abs(dx) < WHEEL_NOTCH && Math.abs(dy) < WHEEL_NOTCH && glide.frame === 0)) {
-        send({ t: 'wheel', id: sid, x: p.x, y: p.y, dx, dy, all });
+        send({ t: 'wheel', id: sid, x: p.x, y: p.y, dx, dy, all, pin });
         return;
       }
-      Object.assign(glide, { x: p.x, y: p.y, dx: glide.dx + dx, dy: glide.dy + dy, all });
+      // What is left of a glide the other way is dropped: a zoom does not run on into a pan.
+      Object.assign(glide, { x: p.x, y: p.y, dx: dx && glide.dx + dx, dy: dy && glide.dy + dy, all, pin });
       if (glide.frame === 0) glide.frame = requestAnimationFrame(glideStep);
     };
     box.addEventListener('wheel', onWheel, { passive: false });

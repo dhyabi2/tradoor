@@ -1950,8 +1950,8 @@ function handle(msg: ToWorker): void {
       slot.pointer(msg.kind, msg.x, msg.y, msg.button, msg.shift, msg.ctrl, msg.touch);
       break;
     case 'wheel':
-      slot.engine.wheel(msg.x, msg.y, msg.dx, msg.dy);
-      // Alt held: every chart takes the zoom, each keeping its own offset from its newest bar.
+      slot.engine.wheel(msg.x, msg.y, msg.dx, msg.dy, !!msg.pin);
+      // Alt+Shift held: every chart takes the zoom, each keeping its own offset from its newest bar.
       if (msg.all) {
         const spacing = slot.engine.bar_spacing();
         // Only charts drawing the same: profiles and footprint cells read at zooms of their own.

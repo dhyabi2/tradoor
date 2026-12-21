@@ -61,7 +61,7 @@ export async function act(v: BacktestResult): Promise<void> {
   let what: string;
   if (v.next === 2) {
     if (!position) return;
-    no = await flatten(a.id, coin);
+    no = await flatten(a.id, coin, position.size > 0);
     what = tlf('Closed {0}', coin);
   } else {
     const buy = v.next === 1;

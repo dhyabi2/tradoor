@@ -360,3 +360,65 @@ test('removing both legs places nothing again', async () => {
   await c.cancel(c.state.orders.filter((o: any) => o.trigger !== null).map((o: any) => ({ coin: 'BTC', oid: o.oid })));
   assertEquals(rest.filter((r) => r.method === 'POST').map((r) => r.path), ['/api/v3/trade/cancel-strategy-order']);
 });
+
+const bothWays = (c: any) => c.onMessage(push('position', [
+  { symbol: 'BTCUSDT', posSide: 'long', holdMode: 'hedge_mode', size: '0.01', avgPrice: '45000', markPrice: '45000', marginMode: 'crossed' },
+  { symbol: 'BTCUSDT', posSide: 'short', holdMode: 'hedge_mode', size: '0.02', avgPrice: '45000', markPrice: '45000', marginMode: 'crossed' },
+], 'snapshot'));
+
+test("held both ways, the short's SL is kept on the short when its TP is removed", async () => {
+  const { c, rest } = conn();
+  bothWays(c);
+  c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '950', posSide: 'short', status: 'live', tpslMode: 'full', takeProfit: '43000', stopLoss: '46000' }]));
+  await c.cancel([{ coin: 'BTC', oid: c.state.orders.find((o: any) => /Take Profit/.test(o.kind)).oid }]);
+  const again = rest.filter((r) => r.method === 'POST').at(-1)!.params;
+  assertEquals([again.posSide, again.stopLoss, again.slOrderType], ['short', '46000.0', 'market']);
+});
+
+test('a limit TP kept when its SL is removed stays a limit, at its price', async () => {
+  const { c, rest } = conn();
+  bothWays(c);
+  c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '951', posSide: 'long', status: 'live', tpslMode: 'full', takeProfit: '47000', stopLoss: '44000', tpOrderType: 'limit', tpLimitPrice: '46990' }]));
+  await c.cancel([{ coin: 'BTC', oid: c.state.orders.find((o: any) => /Stop/.test(o.kind)).oid }]);
+  const again = rest.filter((r) => r.method === 'POST').at(-1)!.params;
+  assertEquals([again.posSide, again.takeProfit, again.tpOrderType, again.tpLimitPrice], ['long', '47000.0', 'limit', '46990.0']);
+});
+
+test('held both ways, a TP or SL goes on the side its price is for, and changes that side\'s order alone', async () => {
+  const { c, rest } = conn();
+  bothWays(c);
+  c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '952', posSide: 'long', status: 'live', tpslMode: 'full', stopLoss: '44000' }]));
+  await c.exits('BTC', 43_000, 46_000);
+  await c.exits('BTC', null, 44_500);
+  const posts = rest.filter((r) => r.method === 'POST');
+  assertEquals([posts[0]!.path, posts[0]!.params.posSide], ['/api/v3/trade/place-strategy-order', 'short']);
+  assertEquals([posts[1]!.path, posts[1]!.params.orderId, posts[1]!.params.qty], ['/api/v3/trade/modify-strategy-order', '952', '0.0100']);
+  assertEquals(typeof (await c.exits('BTC', 46_000, 46_500)), 'string', 'both above the price: neither side');
+  assertEquals(rest.filter((r) => r.method === 'POST').length, 2);
+});
+
+test('an SL that cannot be placed again says so', async () => {
+  const { c } = conn();
+  bothWays(c);
+  c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '953', posSide: 'long', status: 'live', tpslMode: 'full', takeProfit: '47000', stopLoss: '44000' }]));
+  const rested = c.rested.bind(c);
+  c.rested = (what: string, path: string, params: any) => (path.endsWith('place-strategy-order') ? Promise.resolve({ error: 'refused', data: null }) : rested(what, path, params));
+  const no = await c.cancel([{ coin: 'BTC', oid: c.state.orders.find((o: any) => /Take Profit/.test(o.kind)).oid }]);
+  assertEquals(/stop loss at 44000 .*set it again/.test(no ?? ''), true);
+});
+
+test('held both ways, closing one side leaves the other and its TP / SL', async () => {
+  const { c, sent, rest } = conn();
+  bothWays(c);
+  c.onMessage(push('strategy-order', [
+    { symbol: 'BTCUSDT', orderId: '960', posSide: 'long', status: 'live', tpslMode: 'full', stopLoss: '44000' },
+    { symbol: 'BTCUSDT', orderId: '961', posSide: 'short', status: 'live', tpslMode: 'full', stopLoss: '46000' },
+  ]));
+  const g = { maxUsd: 0, band: 0, slippage: 0.01 };
+  await c.flatten('BTC', g, true);
+  assertEquals(sent.map((m) => [m.topic, m.args[0].side, m.args[0].posSide, m.args[0].qty]), [['place-order', 'sell', 'long', '0.0100']]);
+  assertEquals(rest.filter((r) => r.method === 'POST').map((r) => r.params.orderId), ['960']);
+  // No side given: both, as the kill switch.
+  await c.flatten('BTC', g);
+  assertEquals(sent.length, 3);
+});

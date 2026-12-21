@@ -157,7 +157,7 @@ export function startProtect(): void {
         const dec = trade.markets()[placeOf(a)]?.get(p.coin)?.szDecimals ?? 4;
         const part = Math.floor(Math.abs(p.size) * (o.part / 100) * 10 ** dec) / 10 ** dec;
         const all = o.action === 'close' || !(part > 0);
-        const no = all ? await flatten(a.id, p.coin) : await order(a.id, { coin: p.coin, buy: p.size < 0, size: part, kind: 'market', reduceOnly: true });
+        const no = all ? await flatten(a.id, p.coin, p.size > 0) : await order(a.id, { coin: p.coin, buy: p.size < 0, size: part, kind: 'market', reduceOnly: true });
         toast(
           no
             ? { tone: 'warn', title: tlf('{0}: protection could not act', p.coin), body: no }

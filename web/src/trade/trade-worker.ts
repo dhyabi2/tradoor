@@ -478,7 +478,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       // Attached but nothing read from the exchange yet: its positions are an empty list, and closing them all
       // would close nothing and say done (Training did, 2026-12-20). Training reads its server itself.
       const unread = targets.filter((c) => c!.ref.venue !== 'paper' && !c!.state.at).map((c) => `${c!.ref.label}: not loaded yet, nothing was closed. Try again in a moment.`);
-      const errors = [...unread, ...(await Promise.all(targets.filter((c) => c!.ref.venue === 'paper' || c!.state.at).map((c) => c!.flatten(m.coin, m.guards))))].filter(Boolean);
+      const errors = [...unread, ...(await Promise.all(targets.filter((c) => c!.ref.venue === 'paper' || c!.state.at).map((c) => c!.flatten(m.coin, m.guards, m.long))))].filter(Boolean);
       return { error: errors.length ? errors.join('; ') : null };
     }
     case 'history': {

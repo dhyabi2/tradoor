@@ -74,7 +74,7 @@ export default function LiveEntry(props: {
       return;
     }
     setAsking(false);
-    const no = await flatten(String(s.account), String(s.coin));
+    const no = await flatten(String(s.account), String(s.coin), s.long === 1);
     toast(no ? { tone: 'warn', title: tlf('{0} not closed', s.coin), body: no } : { tone: 'info', title: tlf('{0} closed', s.coin), body: tl('At the market') });
   };
   const st = () => props.shape?.style;

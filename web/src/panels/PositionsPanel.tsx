@@ -449,7 +449,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const close = async (f: number) => {
     setAsking(null);
     setBusy(true);
-    const no = f >= 1 ? await flatten(a().id, p().coin) : await order(a().id, { coin: p().coin, buy: p().size < 0, size: Math.abs(p().size) * f, kind: 'market', reduceOnly: true });
+    const no = f >= 1 ? await flatten(a().id, p().coin, p().size > 0) : await order(a().id, { coin: p().coin, buy: p().size < 0, size: Math.abs(p().size) * f, kind: 'market', reduceOnly: true });
     setBusy(false);
     // Refused, it says so where it was asked: the row alone would look as if nothing happened.
     if (no) toast({ tone: 'warn', title: tlf('{0} not closed', p().coin), body: no }, 10_000);

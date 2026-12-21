@@ -292,7 +292,7 @@ export function CloseDialog(props: { a: AccountRef; p: Position; mark: number; l
   const go = async () => {
     setBusy(true);
     const buy = p().size < 0;
-    const no = !limit() && all() ? await flatten(props.a.id, p().coin) : await order(props.a.id, { coin: p().coin, buy, size: shown(), kind: limit() ? 'limit' : 'market', ...(limit() ? { price: at(), tif: 'Gtc' as const } : {}), reduceOnly: true });
+    const no = !limit() && all() ? await flatten(props.a.id, p().coin, p().size > 0) : await order(props.a.id, { coin: p().coin, buy, size: shown(), kind: limit() ? 'limit' : 'market', ...(limit() ? { price: at(), tif: 'Gtc' as const } : {}), reduceOnly: true });
     setBusy(false);
     if (no) return void toast({ tone: 'warn', title: tlf('{0} not closed', p().coin), body: no }, 10_000);
     props.onClose();

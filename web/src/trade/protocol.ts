@@ -365,7 +365,7 @@ export type ToWorker =
   | { t: 'leverage'; id: number; account: string; coin: string; leverage: number; cross: boolean }
   | { t: 'exits'; id: number; account: string; coin: string; tp: number | null; sl: number | null; share?: number }
   | { t: 'margin'; id: number; account: string; coin: string; usd: number }
-  | { t: 'flatten'; id: number; account: string | null; coin: string | null; guards: Guards }
+  | { t: 'flatten'; id: number; account: string | null; coin: string | null; long?: boolean; guards: Guards }
   | { t: 'history'; id: number; account: string }
   | { t: 'funding'; id: number; account: string; since: number }
   | { t: 'algo'; id: number; spec: AlgoSpec; guards: Guards }

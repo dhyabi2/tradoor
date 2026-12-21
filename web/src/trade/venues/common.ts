@@ -49,7 +49,8 @@ export interface Conn {
   exits(coin: string, tp: number | null, sl: number | null, share?: number): Promise<string | null>;
   /** USD added to an isolated position's margin; absent where tradoor cannot do it on that exchange. */
   margin?(coin: string, usd: number): Promise<string | null>;
-  flatten(coin: string | null, guards: Guards): Promise<string | null>;
+  /** `long`: that side alone, where a coin is held both ways (hedge mode). */
+  flatten(coin: string | null, guards: Guards, long?: boolean): Promise<string | null>;
   history(): Promise<PastOrder[]>;
   /** Funding paid and taken since a time, newest first; what the exchange keeps (Bitget 90 days, others more). */
   fundingHistory(since: number): Promise<FundingPay[]>;

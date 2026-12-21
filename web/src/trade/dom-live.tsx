@@ -116,7 +116,7 @@ export function liveDomTrade(market: Accessor<string>, panelId: string, bound: {
             <button class="tb dom-sell" disabled={busy()} data-tip="Sell at the market" onClick={() => atMarket(false)}>
               {tl('Sell')}
             </button>
-            <button class="tb" disabled={busy() || !pos()} data-tip="Close the position at the market, and its TP / SL; orders waiting to open stay" onClick={() => void act(() => flatten(id(), coin()))}>
+            <button class="tb" disabled={busy() || !pos()} data-tip="Close the position at the market, and its TP / SL; orders waiting to open stay" onClick={() => void act(() => flatten(id(), coin(), pos()!.size > 0))}>
               {tl('Flat')}
             </button>
             <button

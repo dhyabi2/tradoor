@@ -41,7 +41,7 @@ export interface Ctx {
 export type Action =
   | { kind: 'order'; account: AccountRef; req: Omit<OrderRequest, 'guards'>; worth: number }
   | { kind: 'algo'; account: AccountRef; spec: AlgoSpec; worth: number }
-  | { kind: 'flatten'; account: AccountRef; coin: string | null }
+  | { kind: 'flatten'; account: AccountRef; coin: string | null; long?: boolean }
   | { kind: 'close'; account: AccountRef; coin: string; fraction: number; buy: boolean; size: number }
   | { kind: 'cancel'; account: AccountRef; orders: { coin: string; oid: number }[] }
   | { kind: 'leverage'; account: AccountRef; coin: string; leverage: number; cross: boolean }
@@ -341,7 +341,7 @@ function readOne(raw: string, ctx: Ctx): Read {
         const fraction = Math.max(0, share) / 100;
         return { actions: [{ kind: 'close', account: a, coin: coin!, fraction, buy: p.size < 0, size: Math.abs(p.size) * fraction }], label: `Close ${share}% of the ${coin} ${p.size > 0 ? 'long' : 'short'} (${fmt(Math.abs(p.size) * fraction)} ${coin}) at the market${where}` };
       }
-      return { actions: [{ kind: 'flatten', account: a, coin: coin! }], label: `Close the ${coin} ${p.size > 0 ? 'long' : 'short'} at the market, and its TP / SL${where}` };
+      return { actions: [{ kind: 'flatten', account: a, coin: coin!, long: p.size > 0 }], label: `Close the ${coin} ${p.size > 0 ? 'long' : 'short'} at the market, and its TP / SL${where}` };
     }
     case 'flat':
     case 'flatten':

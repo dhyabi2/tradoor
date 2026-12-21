@@ -259,7 +259,8 @@ export const leverage = (account: string, coin: string, lev: number, cross: bool
 export const exits = (account: string, coin: string, tp: number | null, sl: number | null, share = 1) => err(ask((id) => ({ t: 'exits', id, account, coin, tp, sl, share })));
 export const addMargin = (account: string, coin: string, usd: number) => err(ask((id) => ({ t: 'margin', id, account, coin, usd })));
 /** One account's coin, one account, or with `account` null the kill switch: every account. */
-export const flatten = (account: string | null, coin: string | null) => err(ask((id) => ({ t: 'flatten', id, account, coin, guards: guards() })));
+/** `long`: the side to close where a coin is held both ways (hedge mode); without it, both. */
+export const flatten = (account: string | null, coin: string | null, long?: boolean) => err(ask((id) => ({ t: 'flatten', id, account, coin, long, guards: guards() })));
 /** Starts an algorithm; the reason it may not, or null. */
 export const runAlgo = (spec: AlgoSpec) => err(ask((id) => ({ t: 'algo', id, spec, guards: guards() })));
 export const stopAlgo = (algo: string) => post({ t: 'algoStop', algo });

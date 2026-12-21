@@ -937,7 +937,7 @@ export class GateConn implements Conn {
     return first;
   }
 
-  async flatten(coin: string | null, g: Guards): Promise<string | null> {
+  async flatten(coin: string | null, g: Guards, long?: boolean): Promise<string | null> {
     const errors: string[] = [];
     const off = (list: OpenOrder[]) =>
       pooled(list, FLATTEN_AT_ONCE, async (o) => {
@@ -948,12 +948,12 @@ export class GateConn implements Conn {
     // closed could fill and open one again. Each step a few at a time: one after another, many orders took seconds;
     // all at once, Gate takes a request per order, and hundreds would run into its rate limit.
     if (coin === null) await off(this.state.orders.filter((x) => !x.reduceOnly));
-    await pooled(this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin)), FLATTEN_AT_ONCE, async (p) => {
+    await pooled(this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin) && (long === undefined || x.size > 0 === long)), FLATTEN_AT_ONCE, async (p) => {
       const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
       if (no) errors.push(`${p.coin}: ${no}`);
     });
     // Then the exits, once the closes are through: the rest of the orders, or one coin's reduce-only ones and TP / SL.
-    await off(this.state.orders.filter((x) => (coin === null ? x.reduceOnly : x.coin === coin && x.reduceOnly)));
+    await off(this.state.orders.filter((x) => (coin === null ? x.reduceOnly : x.coin === coin && x.reduceOnly && (long === undefined || x.buy !== long))));
     return errors.length ? errors.join('; ') : null;
   }
 

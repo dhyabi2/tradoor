@@ -81,7 +81,7 @@ async function perform(a: Action): Promise<string | null> {
     case 'algo':
       return runAlgo(a.spec);
     case 'flatten':
-      return flatten(a.account.id, a.coin);
+      return flatten(a.account.id, a.coin, a.long);
     case 'close':
       return order(a.account.id, { coin: a.coin, buy: a.buy, size: a.size, kind: 'market', reduceOnly: true });
     case 'cancel':

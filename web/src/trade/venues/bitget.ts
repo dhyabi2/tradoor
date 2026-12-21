@@ -986,10 +986,14 @@ export class BitgetConn implements Conn {
   /** A TP or SL placed again alone, as it was: the other leg of its order was cancelled. Said so if it fails. */
   private async placeAgain(o: OpenOrder): Promise<string | null> {
     const m = this.hub.byCoin.get(o.coin);
-    const p = [...this.positions.values()].find((x) => x.coin === o.coin && x.size !== 0);
+    // The side it closes: in hedge mode the coin may be held both ways.
+    const p = [...this.positions.values()].find((x) => x.coin === o.coin && x.size !== 0 && x.size < 0 === o.buy);
     if (!m || !p || o.trigger === null) return null;
     const tp = /take profit/i.test(o.kind);
-    const leg = tp ? { tpTriggerBy: 'mark', tpOrderType: 'market', takeProfit: this.px(m, o.trigger) } : { slTriggerBy: 'mark', slOrderType: 'market', stopLoss: this.px(m, o.trigger) };
+    const type = o.price > 0 ? 'limit' : 'market';
+    const leg = tp
+      ? { tpTriggerBy: 'mark', tpOrderType: type, takeProfit: this.px(m, o.trigger), ...(o.price > 0 ? { tpLimitPrice: this.px(m, o.price) } : {}) }
+      : { slTriggerBy: 'mark', slOrderType: type, stopLoss: this.px(m, o.trigger), ...(o.price > 0 ? { slLimitPrice: this.px(m, o.price) } : {}) };
     const r = await this.rested(`${o.coin} ${tp ? 'TP' : 'SL'} ${o.trigger} kept`, '/api/v3/trade/place-strategy-order', {
       category: CATEGORY, symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated', type: 'tpsl', clientOid: clientOid(), ...leg,
       ...(o.positionTpsl ? { tpslMode: 'full' } : { tpslMode: 'partial', qty: this.qty(m, o.size) }),
@@ -1041,8 +1045,14 @@ export class BitgetConn implements Conn {
    */
   async exits(coin: string, tp: number | null, sl: number | null, share = 1): Promise<string | null> {
     const m = this.hub.byCoin.get(coin);
-    const p = [...this.positions.values()].find((x) => x.coin === coin && x.size !== 0);
+    const held = [...this.positions.values()].filter((x) => x.coin === coin && x.size !== 0);
+    // Held both ways (hedge mode): the side the price is a take profit or a stop for, by the price now.
+    const now = held[0] ? held[0].value / Math.abs(held[0].size) : 0;
+    const long = tp !== null ? tp > now : (sl ?? 0) < now;
+    const p = held.length > 1 ? held.find((x) => x.size > 0 === long) : held[0];
     if (!m || !p) return `No ${coin} position`;
+    if (held.length > 1 && (!(now > 0) || (tp !== null && sl !== null && sl < now !== long))) return `${coin} is held long and short: set the take profit and the stop on either side of the price`;
+    const mine = (o: OpenOrder) => o.coin === coin && o.buy === p.size < 0;
     const base = { category: CATEGORY, symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated' };
     // Each leg's trigger and order type only with its price: an SL alone carries no TP settings, nor a TP alone SL ones.
     const legs = (hasTp: boolean, hasSl: boolean) => ({ ...(hasTp ? { tpTriggerBy: 'mark', tpOrderType: 'market' } : {}), ...(hasSl ? { slTriggerBy: 'mark', slOrderType: 'market' } : {}) });
@@ -1052,13 +1062,13 @@ export class BitgetConn implements Conn {
       const at = tp ?? sl;
       if (at === null) return null;
       const isTp = tp !== null;
-      const taken = this.state.orders.filter((o) => o.coin === coin && o.trigger !== null && isPartial(o, p.size) && isTp === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
+      const taken = this.state.orders.filter((o) => mine(o) && o.trigger !== null && isPartial(o, p.size) && isTp === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
       const size = partialSize(p.size, share, taken, (x) => num(this.qty(m, x)));
       if (!(size > 0)) return isTp ? 'Partial take profits already cover the whole position' : 'Partial stops already cover the whole position';
       r = await this.rested(`${coin} ${isTp ? 'TP' : 'SL'} ${Math.round(share * 100)}% at ${at}`, '/api/v3/trade/place-strategy-order', { ...base, ...legs(isTp, !isTp), type: 'tpsl', tpslMode: 'partial', qty: this.qty(m, size), clientOid: clientOid(), ...(isTp ? { takeProfit: this.px(m, at) } : { stopLoss: this.px(m, at) }) });
     } else {
       // The whole position's: the order already there changed, so the other leg it holds stays.
-      const there = [...this.exitsOpen.entries()].find(([, o]) => o.coin === coin && o.positionTpsl);
+      const there = [...this.exitsOpen.entries()].find(([, o]) => mine(o) && o.positionTpsl);
       const prices = { ...(tp !== null ? { takeProfit: this.px(m, tp) } : {}), ...(sl !== null ? { stopLoss: this.px(m, sl) } : {}) };
       r = there
         ? await this.rested(words, '/api/v3/trade/modify-strategy-order', { category: CATEGORY, orderId: there[0].split(':')[0], qty: this.qty(m, Math.abs(p.size)), ...prices })
@@ -1068,8 +1078,10 @@ export class BitgetConn implements Conn {
     return r.error;
   }
 
-  async flatten(coin: string | null, g: Guards): Promise<string | null> {
+  async flatten(coin: string | null, g: Guards, long?: boolean): Promise<string | null> {
     const errors: string[] = [];
+    // One side's orders out: a long's sell, a short's buy.
+    const closes = (o: OpenOrder) => (coin === null || o.coin === coin) && (long === undefined || o.buy !== long);
     // The kill switch takes the entries off first, as Training and Hyperliquid do: one resting while the positions
     // closed could fill and open one again. One coin closed keeps its entries.
     const entries = coin === null ? [...this.open.entries()].filter(([, o]) => !o.reduceOnly).map(([orderId]) => ({ orderId })) : [];
@@ -1078,19 +1090,19 @@ export class BitgetConn implements Conn {
       if (no) errors.push(no);
     }
     await Promise.all(
-      this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin)).map(async (p) => {
+      this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin) && (long === undefined || x.size > 0 === long)).map(async (p) => {
         const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
         if (no) errors.push(`${p.coin}: ${no}`);
       }),
     );
     // Then the reduce-only ones, once the closes are through.
-    const orders = [...this.open.entries()].filter(([, o]) => o.reduceOnly && (coin === null || o.coin === coin)).map(([orderId]) => ({ orderId }));
+    const orders = [...this.open.entries()].filter(([, o]) => o.reduceOnly && closes(o)).map(([orderId]) => ({ orderId }));
     if (orders.length) {
       const no = await this.cancelIds(orders, coin === null ? 'Cancel every order' : `Cancel ${coin}'s reduce-only orders`);
       if (no) errors.push(no);
     }
     // TP / SL: Bitget's own, cancelled over REST.
-    const exits = [...new Set([...this.exitsOpen.entries()].filter(([, o]) => coin === null || o.coin === coin).map(([k]) => k.split(':')[0]!))];
+    const exits = [...new Set([...this.exitsOpen.entries()].filter(([, o]) => closes(o)).map(([k]) => k.split(':')[0]!))];
     for (const orderId of exits) {
       const r = await this.rested(`Cancel ${coin ?? 'every'} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId });
       if (r.error) errors.push(r.error);

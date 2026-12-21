@@ -456,3 +456,13 @@ test('a TP changed, or moved, and the SL then removed: the TP is placed again at
     assertEquals(rest.filter((r) => r.method === 'POST').at(-1)!.params.takeProfit, '48000.0');
   }
 });
+
+test("in hedge mode a resting close is read as one by its side and posSide, with no reduce-only flag", () => {
+  const { c } = conn();
+  bothWays(c);
+  c.onMessage(push('order', [
+    { symbol: 'BTCUSDT', orderId: '990', side: 'sell', posSide: 'long', orderType: 'limit', price: '46000', qty: '0.01', orderStatus: 'live', reduceOnly: 'no' },
+    { symbol: 'BTCUSDT', orderId: '991', side: 'sell', posSide: 'short', orderType: 'limit', price: '46000', qty: '0.01', orderStatus: 'live', reduceOnly: 'no' },
+  ]));
+  assertEquals(c.state.orders.map((o: any) => o.reduceOnly), [true, false]);
+});

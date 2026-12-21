@@ -731,7 +731,8 @@ export class BitgetConn implements Conn {
       kind: o.orderType === 'market' ? 'Market' : 'Limit',
       trigger: null,
       triggerCondition: '',
-      reduceOnly: yes(o.reduceOnly) || o.tradeSide === 'close',
+      // In hedge mode a close may say so by its side and posSide alone: a sell of the long, a buy of the short.
+      reduceOnly: yes(o.reduceOnly) || o.tradeSide === 'close' || (this.hedge && (o.posSide === 'long' || o.posSide === 'short') && (o.side === 'buy') === (o.posSide === 'short')),
       positionTpsl: false,
       tif: TIF_OUT[o.timeInForce] ?? null,
       time: num(o.createdTime),

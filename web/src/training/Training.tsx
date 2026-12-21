@@ -31,6 +31,7 @@ import { detached, holdDetached, setPanelMarket } from '../workspace/store';
 import { isChartTimeframe, isTradeBars, tfMs } from '../lib/timeframes';
 import { asJournal, candleOf, coinOf, coins, marked, percent, price as fmt, REASON_LABEL, shapes, isTrainingMarket, symbolOfMarket, TRAINING_MARKETS, trainingApi, usd, type History } from './model';
 import { tl } from '../lib/i18n';
+import { createSheet, SIDE_QUERY } from '../workspace/sheet';
 import { priceDecimals } from '../lib/format';
 
 /** The chart's own settings, kept in this browser: its coin, indicators and view. */
@@ -43,14 +44,15 @@ const DomPanel = lazy(() => import('../panels/DomPanel').then((m) => ({ default:
 const SymbolSearch = lazy(() => import('../components/SymbolSearch').then((m) => ({ default: m.SymbolSearch })));
 // The order system's panels by the one module the workspace loads them by: no chunk of their own to list at start-up.
 const Trading = lazy(() => import('../panels/trading'));
-type PhoneView = 'chart' | 'trade' | 'positions';
+type PhoneView = 'trade' | 'positions';
 const PHONE_VIEWS: { id: PhoneView; label: string }[] = [
-  { id: 'chart', label: 'Chart' },
   { id: 'trade', label: 'Trade' },
   { id: 'positions', label: 'Positions' },
 ];
 /** Training's account in the order system (trade/protocol's PAPER_ID): not imported, which would split protocol off as a chunk of its own. */
 const PAPER_ID = 'paper';
+/** Where Training stacks the chart over a sheet: as styles.css lays out a phone's Training. */
+const PHONE_QUERY = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
 /** Price decimals per coin, as Binance quotes them; another coin's, by its price. */
 const DECIMALS: Record<string, number> = { BTCUSDT: 1, ETHUSDT: 2, SOLUSDT: 3 };
 const decimals = (symbol: string, price: number) => DECIMALS[symbol] ?? priceDecimals(price);
@@ -132,8 +134,21 @@ export function Training(props: { chart: typeof ChartPanel }) {
   createEffect(() => setDom('market', panel().market));
   createEffect(() => writePref(DOM_KEY, JSON.stringify({ ticks: dom.ticks, minUsd: dom.minUsd, unit: dom.unit, hidden: dom.hidden, resetTrades: dom.resetTrades, resetProfile: dom.resetProfile })));
   const [domShown, setDomShown] = createSignal(false);
-  /** On a phone, one thing at a time under the chart: the ticket, or the positions and orders; or the chart alone. */
+  /** On a phone, one thing at a time in the sheet under the chart: the ticket, or the positions and orders. */
   const [view, setView] = createSignal<PhoneView>('trade');
+  // A phone keeps the chart on screen over a sheet dragged to any size, as the workspace's; folded, the chart is all but whole.
+  const watch = (query: string) => {
+    const m = matchMedia(query);
+    const [on, set] = createSignal(m.matches);
+    const changed = () => set(m.matches);
+    m.addEventListener('change', changed);
+    onCleanup(() => m.removeEventListener('change', changed));
+    return on;
+  };
+  const phone = watch(PHONE_QUERY);
+  const turned = watch(SIDE_QUERY);
+  const side = () => phone() && turned();
+  const sheet = createSheet({ key: 'trainingSheet', sideKey: 'trainingSheetSide', side, on: phone });
 
   // ---------------------------------------------------------------- the order system
 
@@ -397,8 +412,22 @@ export function Training(props: { chart: typeof ChartPanel }) {
             </div>
           }
         >
-          <div class="tr-body" classList={{ 'with-dom': domShown(), 'phone-chart': view() === 'chart', 'phone-trade': view() === 'trade', 'phone-positions': view() === 'positions' }}>
-            <div class="tr-chart">
+          <div
+            class="tr-body"
+            ref={sheet.shell}
+            style={phone() ? sheet.shellStyle() : undefined}
+            classList={{
+              'with-dom': domShown(),
+              'phone-trade': view() === 'trade',
+              'phone-positions': view() === 'positions',
+              mshell: phone(),
+              sliding: phone() && !!sheet.sliding(),
+              side: side(),
+              // Under half the screen, the chart leaves its studies' names and its tools to a taller chart.
+              'tr-tight': phone() && !sheet.folded() && sheet.share() > 0.5,
+            }}
+          >
+            <div class="tr-chart" classList={{ panelbody: phone() }}>
               <props.chart panel={panel()} training={{ toolbar, tools, overlay, hover }} />
             </div>
             <Show when={domShown()}>
@@ -406,31 +435,49 @@ export function Training(props: { chart: typeof ChartPanel }) {
                 <DomPanel panel={dom} trade={domTrade()} patch={(p) => setDom(p)} />
               </div>
             </Show>
-            <div class="tr-ticket">
-              <Show when={os()}>
-                <Trading panel={ticket} />
-              </Show>
-            </div>
-            <div class="tr-tabs">
-              <Show when={os()}>
-                <Trading panel={below} extra={{ label: 'Statistics', view: () => <Statistics history={history()} onRun={(run) => void trainingApi.history(run).then(setHistory, (e) => setError(errorText(e)))} /> }} />
-              </Show>
-            </div>
-          </div>
-          <nav class="tr-views" role="tablist" aria-label={tl('Training')}>
-            <For each={PHONE_VIEWS}>
-              {(v) => (
-                <button role="tab" aria-selected={view() === v.id} classList={{ on: view() === v.id }} onClick={() => setView(v.id)}>
-                  <span>{tl(v.label)}</span>
-                  <Show when={v.id === 'positions' && held()}>
-                    <span class="tr-count num">
-                      <span>{held()}</span>
-                    </span>
+            {/* A wider screen lays the ticket and the lists in the grid (the sheet is display: contents there). */}
+            <section class="tr-sheet" classList={{ mdock: phone(), folded: phone() && sheet.folded() }} style={phone() ? sheet.sheetStyle() : undefined}>
+              <Show when={phone()}>
+                {/* On its side the grip is the sheet's left edge, and the tabs are tapped, not dragged. */}
+                <Show when={side()}>
+                  <button class="mdock-grip" aria-label={tl(sheet.folded() ? 'Open' : 'Fold')} data-tip="Drag to resize, tap to fold or open" onPointerDown={sheet.grip} onClick={sheet.toggle}>
+                    <i />
+                  </button>
+                </Show>
+                <div class="mdock-head" onPointerDown={(e) => !side() && sheet.grip(e)}>
+                  <Show when={!side()}>
+                    <button class="mdock-grip" aria-label={tl(sheet.folded() ? 'Open' : 'Fold')} data-tip="Drag to resize, tap to fold or open" onClick={sheet.toggle}>
+                      <i />
+                    </button>
                   </Show>
-                </button>
-              )}
-            </For>
-          </nav>
+                  <header class="mdock-tabs" role="tablist" aria-label={tl('Training')}>
+                    <For each={PHONE_VIEWS}>
+                      {(v) => (
+                        <button role="tab" aria-selected={view() === v.id} classList={{ on: view() === v.id }} onClick={() => (setView(v.id), sheet.folded() && sheet.toggle())}>
+                          <span>{tl(v.label)}</span>
+                          <Show when={v.id === 'positions' && held()}>
+                            <span class="mdock-n">
+                              <span>{held()}</span>
+                            </span>
+                          </Show>
+                        </button>
+                      )}
+                    </For>
+                  </header>
+                </div>
+              </Show>
+              <div class="tr-ticket" classList={{ panelbody: phone() }} ref={sheet.pullable}>
+                <Show when={os()}>
+                  <Trading panel={ticket} />
+                </Show>
+              </div>
+              <div class="tr-tabs" classList={{ panelbody: phone() }} ref={sheet.pullable}>
+                <Show when={os()}>
+                  <Trading panel={below} extra={{ label: 'Statistics', view: () => <Statistics history={history()} onRun={(run) => void trainingApi.history(run).then(setHistory, (e) => setError(errorText(e)))} /> }} />
+                </Show>
+              </div>
+            </section>
+          </div>
         </Show>
       </Show>
     </section>

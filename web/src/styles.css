@@ -2186,33 +2186,26 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
   .tr-body { grid-template-columns: minmax(0, 1fr) minmax(360px, 52%); grid-template-rows: minmax(0, 1fr) minmax(320px, 44%); grid-template-areas: 'chart chart' 'tabs ticket'; }
   .tr-body.with-dom { grid-template-columns: minmax(0, 1fr) minmax(200px, 28%) minmax(340px, 46%); grid-template-areas: 'chart chart chart' 'tabs dom ticket'; }
 }
-/* A phone's tabs along the bottom: the chart alone, or the ticket or the positions under it. */
-.tr-views { display: none; }
+/* The ticket and the lists in the grid; on a phone, in a sheet under the chart (the workspace's, .mshell / .mdock). */
+.tr-sheet { display: contents; }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   /* Nothing scrolls but the ticket and the lists themselves: a swipe on the chart moves the chart. */
-  .tr-body { display: flex; flex-direction: column; overflow: hidden; }
-  .tr-chart { flex: none; height: 38dvh; }
+  .tr-body { overflow: hidden; }
+  /* The workspace's sheet rules, over Training's grid and its display: contents. */
+  .tr-body.mshell { display: flex; }
+  .tr-sheet.mdock { display: flex; }
+  /* The wide grid's places would put the ticket and the lists in rows of their own beside the sheet's edge. */
+  .tr-chart, .tr-ticket, .tr-tabs { grid-area: auto; }
+  .tr-chart { border-bottom: 0; }
   /* A phone has no room beside the chart for the book. */
   .tr-dom, .tr-dom-toggle { display: none; }
   .tr-ticket { border-left: 0; }
-  .tr-body.phone-chart .tr-chart { flex: 1; height: auto; border-bottom: 0; }
-  /* The chart above the ticket or the lists: its prices and lines, the studies' names and the drawing tools left to the Chart tab. */
-  .tr-body:not(.phone-chart) .tr-chart :is(.legend .layer, .pane-legend, .rangebar) { display: none; }
+  /* A short chart over a tall sheet: its prices and lines, the studies' names and the drawing tools left to a taller one. */
+  .tr-body.tr-tight .tr-chart :is(.legend .layer, .pane-legend, .rangebar) { display: none; }
   .tr-body:not(.phone-trade) .tr-ticket, .tr-body:not(.phone-positions) .tr-tabs { display: none; }
-  .tr-body.phone-trade .tr-ticket, .tr-body.phone-positions .tr-tabs { flex: 1; min-height: 0; }
   .training .tr-worth { display: none; }
-  .tr-views { display: flex; flex: none; border-top: 1px solid var(--border); background: var(--surface); padding-bottom: env(safe-area-inset-bottom); }
-  .tr-views button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 44px; border: 0; background: none; color: var(--muted); font: inherit; font-size: .75rem; cursor: pointer; }
-  .tr-views button.on { color: var(--text); box-shadow: inset 0 2px 0 var(--primary); }
-  .tr-views button > span:first-child, .tr-count > span { text-box: trim-both cap alphabetic; }
-  .tr-count { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: color-mix(in oklab, var(--primary) 22%, transparent); color: var(--text); font-size: .625rem; }
-  /* On its side: the ticket or the lists beside the chart, which keeps the whole height; shorter tabs under them. */
-  @media (orientation: landscape) and (max-height: 500px) {
-    .tr-body { flex-direction: row; }
-    .tr-chart { flex: 1; height: auto; min-width: 0; border-bottom: 0; }
-    .tr-body.phone-trade .tr-ticket, .tr-body.phone-positions .tr-tabs { flex: 0 0 clamp(300px, 46%, 420px); border-left: 1px solid var(--border); }
-    .tr-views button { height: 34px; }
-  }
+  /* Over the phone's home bar, not under it. */
+  .tr-sheet { padding-bottom: env(safe-area-inset-bottom); }
 }
 
 /* ---- formulas: the editor, and a built-in's source */

@@ -13,6 +13,7 @@
  */
 import { API } from './hyperliquid';
 import { Runner } from './algos';
+import { askHolder, untilAnswered, type Holder } from './holder';
 import * as keys from './keystore';
 import type { AccountRef, Activity, FromWorker, Network, ToWorker, Venue } from './protocol';
 import { fromHex, loadSigner, toHex, type Signer } from './signer';
@@ -149,7 +150,7 @@ async function allAccounts(): Promise<AccountRef[]> {
 }
 
 async function sayAccounts() {
-  say({ t: 'accounts', accounts: await allAccounts() });
+  say({ t: 'accounts', accounts: await allAccounts(), held });
 }
 
 /** The same account once: a key added to a watched account takes its place. */
@@ -158,6 +159,7 @@ async function sameAs(ref: Omit<AccountRef, 'id' | 'created'>): Promise<AccountR
 }
 
 async function keep(ref: Omit<AccountRef, 'id' | 'created'>, secret?: Uint8Array): Promise<string | null> {
+  if (held) return "tradoor's server is not answering yet, so the account cannot be kept: try again in a moment";
   const same = await sameAs(ref);
   const full: AccountRef = { ...ref, id: same?.id ?? crypto.randomUUID(), created: same?.created ?? Date.now() };
   const no = await keys.saveAccount(full, secret);
@@ -322,35 +324,44 @@ async function lighterImport(network: Network, owner: string, label: string, key
 
 // ---- whose keys --------------------------------------------------------------
 
-/**
- * The keys opened are the signed-in account's alone: the server names it
- * (`holder`) and hands its key, the layer they are sealed with. Signed out,
- * or with the server not answering, none are.
- */
-async function holderNow(): Promise<{ holder: string; key: Uint8Array } | null> {
-  if (!auth['x-tradoor-session']) return null;
-  for (let tries = 0; tries < 3; tries++) {
-    try {
-      const res = await fetch(new URL('/api/account/trade-key', self.location.href), { headers: auth, credentials: 'same-origin', cache: 'no-store' });
-      if (res.ok) {
-        const { holder, key } = (await res.json()) as { holder?: unknown; key?: unknown };
-        if (typeof holder !== 'string' || !/^[0-9a-f]{32}$/.test(holder) || typeof key !== 'string') return null;
-        const bin = atob(key);
-        return { holder, key: Uint8Array.from(bin, (c) => c.charCodeAt(0)) };
-      }
-      if (res.status < 500) return null;
-    } catch {
-      // Not reached: once more, a little later.
-    }
-    await new Promise((r) => setTimeout(r, 1000 * (tries + 1)));
-  }
-  return null;
+/** Counts the openings, so a newer one ends an older still asking. */
+let opening = 0;
+/** Why the accounts are not known yet: being opened, or the server not answering. The page then takes none listed as unknown, not as none. */
+let held: 'opening' | 'unanswered' | undefined;
+
+/** The keystore opened for whoever is signed in now (holder.ts). */
+async function openFor(): Promise<void> {
+  const turn = ++opening;
+  held = 'opening';
+  const url = new URL('/api/account/trade-key', self.location.href);
+  const got = await untilAnswered(
+    () => askHolder(url, auth),
+    () => turn !== opening,
+    async () => {
+      held = 'unanswered';
+      // No one's until the server says whose: an account signed in before is not left open.
+      await holdFor(null);
+      await sayAccounts();
+    },
+    // Back online: asked at once, not at the end of the wait.
+    (ms) =>
+      new Promise((resolve) => {
+        const go = () => (clearTimeout(timer), scope.removeEventListener('online', go), resolve());
+        const timer = setTimeout(go, ms);
+        scope.addEventListener('online', go);
+      }),
+  );
+  if (!got) return;
+  await holdFor(got.who);
+  if (turn !== opening) return;
+  held = undefined;
+  say({ t: 'vault', vault: await keys.vaultState() });
 }
 
-/** The keystore opened for whoever is signed in now; the accounts of anyone before, let go. */
-async function openFor(): Promise<void> {
+/** The keystore opened for `who`, or for no one; the accounts of anyone before, let go. */
+async function holdFor(who: Holder | null): Promise<void> {
   const before = new Set((await keys.listAccounts()).map((a) => a.id));
-  await keys.setHolder(await holderNow());
+  await keys.setHolder(who);
   const now = new Set((await keys.listAccounts()).map((a) => a.id));
   for (const id of before) {
     if (now.has(id)) continue;
@@ -360,7 +371,6 @@ async function openFor(): Promise<void> {
     conns.delete(id);
   }
   for (const a of await keys.listAccounts()) if (!before.has(a.id)) attachSoon(a);
-  say({ t: 'vault', vault: await keys.vaultState() });
 }
 
 // ---- the page's asks --------------------------------------------------------
@@ -379,8 +389,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       urls = m.signers;
       auth = m.auth ?? {};
       await openFor();
-      say({ t: 'accounts', accounts: await allAccounts() });
-      return;
+      return void (await sayAccounts());
     }
     case 'paper': {
       // Signed in since the worker started: the server knows the browser by its session now.

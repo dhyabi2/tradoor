@@ -230,7 +230,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
           </Show>
         </Show>
       </div>
-      <Show when={trade.ready()} fallback={<p class="empty">{tl('Opening the accounts…')}</p>}>
+      <Show when={trade.ready() || (training && trade.accounts().length > 0)} fallback={<p class="empty">{trade.unanswered() ? tl("tradoor's server is not answering. Your accounts open here as soon as it does. Orders and positions stay on the exchange; algos and the liquidation guard wait until then.") : tl('Opening the accounts…')}</p>}>
         <Show when={trade.accounts().length} fallback={<p class="empty">{tl('Add an account in a Trade panel (its Accounts button) to see its positions here.')}</p>}>
           <div class="om-table">
             <Show when={tab() === 'positions'}>

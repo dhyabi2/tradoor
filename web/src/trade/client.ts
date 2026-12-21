@@ -40,6 +40,8 @@ const [activity, setActivity] = createSignal<Activity[]>([]);
 const [vault, setVault] = createSignal<VaultState>({ kind: 'device', locked: false, autoLock: 0 });
 const [guards, setGuardsSignal] = createSignal<Guards>(readGuards());
 const [ready, setReady] = createSignal(false);
+/** tradoor's server is not answering, so whose accounts to open is not known: asked again until it does. */
+const [unanswered, setUnanswered] = createSignal(false);
 const [algos, setAlgos] = createSignal<AlgoState[]>([]);
 /** Algos the last tab cut short by closing or reloading: shown stopped beside this worker's own. */
 let cut: AlgoState[] = [];
@@ -95,6 +97,9 @@ export function start(): Worker {
     switch (m.t) {
       case 'accounts':
         setAccounts(m.accounts);
+        setUnanswered(m.held === 'unanswered');
+        // Not known yet is not none: the count kept for the next visit stays as it was.
+        if (m.held) return;
         setReady(true);
         // Counted without Training's: it alone starts nothing on the next visit, and opens no trading menus.
         writePref(COUNT_KEY, String(m.accounts.filter((a) => a.venue !== 'paper').length));
@@ -320,7 +325,7 @@ export function coinOfMarket(market: string, known: Map<string, MarketInfo> | un
   return k && known.has(k) ? k : null;
 }
 
-export const trade = { accounts, states, links, books, markets, down, activity, vault, guards, ready, algos, depths, rtts };
+export const trade = { accounts, states, links, books, markets, down, activity, vault, guards, ready, unanswered, algos, depths, rtts };
 
 /** The guards an account's orders are held to: its venue's rules on the person's own (training's: no cap). */
 export const guardsFor = (a: AccountRef): Guards => (VENUE_INFO[a.venue].uncapped ? { ...guards(), maxUsd: 0 } : guards());

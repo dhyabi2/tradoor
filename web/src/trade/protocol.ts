@@ -372,7 +372,8 @@ export type ToWorker =
   | { t: 'algoStop'; algo: string };
 
 export type FromWorker =
-  | { t: 'accounts'; accounts: AccountRef[] }
+  /** `held`: this browser's own are not known yet, being opened or tradoor's server not answering. */
+  | { t: 'accounts'; accounts: AccountRef[]; held?: 'opening' | 'unanswered' }
   /** `sameFills`: its fills are those sent last (left out, empty here): the page keeps its own. */
   | { t: 'state'; account: string; state: AccountState; sameFills?: boolean }
   | { t: 'link'; venue: Venue; network: Network; link: Link }

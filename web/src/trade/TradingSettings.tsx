@@ -88,7 +88,10 @@ export default function TradingSettings() {
                   </button>
                 }
               >
-                <Show when={trade.accounts().length} fallback={<Line title="No trading account yet" desc={everyExchange() ? 'Add one to trade from a Trade panel: Hyperliquid and Lighter by your wallet, Bitget and Gate by an API key.' : 'Add one to trade from a Trade panel: Bitget by an API key. Or learn the order system in Training first, on paper money.'} />}>
+                <Show when={trade.unanswered()}>
+                  <Line title="Opening the accounts…" desc="tradoor's server is not answering. Your accounts open here as soon as it does. Orders and positions stay on the exchange; algos and the liquidation guard wait until then." />
+                </Show>
+                <Show when={trade.accounts().length || trade.unanswered()} fallback={<Line title={trade.ready() ? 'No trading account yet' : 'Opening the accounts…'} desc={!trade.ready() ? '' : everyExchange() ? 'Add one to trade from a Trade panel: Hyperliquid and Lighter by your wallet, Bitget and Gate by an API key.' : 'Add one to trade from a Trade panel: Bitget by an API key. Or learn the order system in Training first, on paper money.'} />}>
                   <For each={trade.accounts()}>{(a) => <AccountRow a={a} />}</For>
                 </Show>
               </Group>

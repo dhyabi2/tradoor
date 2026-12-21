@@ -83,7 +83,7 @@ export default function TradePanel(props: { panel: TradePanelState }) {
           </Show>
         </div>
       </Show>
-      <Show when={trade.ready()} fallback={<p class="empty">{tl('Opening the accounts…')}</p>}>
+      <Show when={trade.ready() || (training && trade.accounts().length > 0)} fallback={<p class="empty">{trade.unanswered() ? tl("tradoor's server is not answering. Your accounts open here as soon as it does. Orders and positions stay on the exchange; algos and the liquidation guard wait until then.") : tl('Opening the accounts…')}</p>}>
         <Show
           when={account()}
           fallback={

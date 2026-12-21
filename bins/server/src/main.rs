@@ -316,6 +316,7 @@ async fn main() -> anyhow::Result<()> {
             catalog.keep_fresh();
             let econ = econ::Calendar::start(&doh)?;
             let screener = screener::Screener::start(&doh, &cli.data_dir, catalog.clone())?;
+            let screener_history = screener.clone();
             alert_watch::start(work.clone(), doh.clone(), catalog.clone(), notify.clone());
             rule_watch::start(work.clone(), &doh, catalog.clone(), notify.clone());
             let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), notify.clone()));
@@ -387,6 +388,7 @@ async fn main() -> anyhow::Result<()> {
                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 } => {}
             }
+            screener_history.write().await;
             Ok(())
         }
     }

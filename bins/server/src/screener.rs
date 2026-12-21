@@ -57,6 +57,10 @@ const MINUTE_MS: i64 = 60_000;
 const HALF_MS: i64 = 30 * MINUTE_MS;
 /// An hour of minutes and the one before it.
 const MINUTES: usize = 61;
+/// The minutes that stand for "5m ago" and "1h ago", best first: a restart leaves a minute
+/// or two unread. Nothing past the hour, whose place in the ring is already written over.
+const FIVE_AGO: [u32; 3] = [5, 6, 4];
+const HOUR_AGO: [u32; 4] = [60, 59, 58, 57];
 /// A day of half-hours: the line drawn beside each market.
 const HALVES: usize = 48;
 /// The most rows one request answers with.
@@ -172,14 +176,10 @@ impl Market {
         self.half_price[j] = self.last as f32;
     }
 
-    /// The price and open interest `minutes` ago, or the nearest minute recorded around it:
-    /// a read now and then skips a minute, and the hour-old slot of the ring is the one the minute
-    /// just past it overwrites, so for the hour the search goes forward, up to three minutes.
-    fn ago(&self, now: i64, minutes: u32) -> (Option<f64>, Option<f64>) {
-        let at = (now / MINUTE_MS) as u32 - minutes;
-        let tries: &[i64] = if minutes >= 30 { &[0, 1, 2, 3] } else { &[0, 1, -1] };
-        for d in tries {
-            let m = (i64::from(at) + d) as u32;
+    /// The price and open interest at the first of `minutes` ago that was recorded.
+    fn ago(&self, now: i64, minutes: &[u32]) -> (Option<f64>, Option<f64>) {
+        for back in minutes {
+            let m = (now / MINUTE_MS) as u32 - back;
             let i = m as usize % MINUTES;
             if self.minute_at[i] == m && self.minute_price[i].is_finite() {
                 let oi = self.minute_oi[i];
@@ -187,6 +187,16 @@ impl Market {
             }
         }
         (None, None)
+    }
+
+    /// The open interest last recorded within the hour, for a market back from disk: some
+    /// exchanges give it a market at a time, and a full round takes many minutes.
+    fn last_open_interest(&self, now: i64) -> Option<f64> {
+        let minute = (now / MINUTE_MS) as u32;
+        (0..MINUTES)
+            .filter(|&i| minute.saturating_sub(self.minute_at[i]) < MINUTES as u32 && self.minute_oi[i].is_finite())
+            .max_by_key(|&i| self.minute_at[i])
+            .map(|i| f64::from(self.minute_oi[i]))
     }
 
     /// The day's half-hours, oldest first, as `LEVELS` between their low and high.
@@ -235,8 +245,8 @@ fn pct(now: f64, then: Option<f64>) -> Option<f64> {
 }
 
 fn row(key: &str, m: &Market, now: i64, class: Option<&'static str>) -> Row {
-    let (p5, _) = m.ago(now, 5);
-    let (p60, oi60) = m.ago(now, 60);
+    let (p5, _) = m.ago(now, &FIVE_AGO);
+    let (p60, oi60) = m.ago(now, &HOUR_AGO);
     Row {
         market: key.to_string(),
         last: m.last,
@@ -294,6 +304,8 @@ pub struct Screener {
     viewed: AtomicI64,
     wake: tokio::sync::Notify,
     file: PathBuf,
+    /// Held while the file is written: the last write at shutdown waits for one under way.
+    writing: Mutex<()>,
     /// The last error of each list, said once rather than every read.
     errors: Mutex<HashMap<&'static str, String>>,
     /// The catalogue's classes of markets that are no coin.
@@ -304,7 +316,7 @@ impl Screener {
     pub fn start(doh: &Arc<crate::dns::Doh>, data_dir: &std::path::Path, catalog: Arc<crate::catalog::Catalog>) -> anyhow::Result<Arc<Self>> {
         let http = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(20)).build()?;
         let file = data_dir.join("screener.bin");
-        let markets = std::fs::read(&file).ok().and_then(|b| load(&b)).unwrap_or_default();
+        let markets = std::fs::read(&file).ok().and_then(|b| load(&b, now_ms())).unwrap_or_default();
         let s = Arc::new(Self {
             http,
             markets: Mutex::new(markets),
@@ -313,6 +325,7 @@ impl Screener {
             viewed: AtomicI64::new(0),
             wake: tokio::sync::Notify::new(),
             file,
+            writing: Mutex::new(()),
             errors: Mutex::new(HashMap::new()),
             classes: RwLock::new(Arc::new(HashMap::new())),
         });
@@ -581,17 +594,24 @@ impl Screener {
     async fn keep(self: Arc<Self>) {
         loop {
             tokio::time::sleep(SAVE_EVERY).await;
-            let bytes = save(&self.markets.lock().expect("markets"));
-            let file = self.file.clone();
-            let r = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-                let tmp = file.with_extension("bin.tmp");
-                std::fs::write(&tmp, &bytes)?;
-                std::fs::rename(&tmp, &file)
-            })
-            .await;
-            if let Ok(Err(e)) = r {
-                tracing::warn!(error = %e, "screener history not written");
-            }
+            self.write().await;
+        }
+    }
+
+    /// The history written to disk now; also the last thing before the server stops, or every
+    /// deploy would leave out the minutes since the last write and blank the 1h column an hour on.
+    pub async fn write(self: &Arc<Self>) {
+        let s = self.clone();
+        let r = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let _writing = s.writing.lock().expect("writing");
+            let bytes = save(&s.markets.lock().expect("markets"));
+            let tmp = s.file.with_extension("bin.tmp");
+            std::fs::write(&tmp, &bytes)?;
+            std::fs::rename(&tmp, &s.file)
+        })
+        .await;
+        if let Ok(Err(e)) = r {
+            tracing::warn!(error = %e, "screener history not written");
         }
     }
 }
@@ -619,7 +639,7 @@ fn save(markets: &HashMap<String, Market>) -> Vec<u8> {
     out
 }
 
-fn load(bytes: &[u8]) -> Option<HashMap<String, Market>> {
+fn load(bytes: &[u8], now: i64) -> Option<HashMap<String, Market>> {
     let mut at = 0;
     let mut take = |n: usize| -> Option<&[u8]> {
         let part = bytes.get(at..at + n)?;
@@ -653,6 +673,7 @@ fn load(bytes: &[u8]) -> Option<HashMap<String, Market>> {
         for v in &mut m.half_price {
             *v = f32::from_le_bytes(take(4)?.try_into().ok()?);
         }
+        m.open_interest = m.last_open_interest(now);
         markets.insert(key, m);
     }
     Some(markets)
@@ -829,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hour_survives_a_few_skipped_minutes() {
+    fn the_hour_survives_a_restart_s_unread_minutes() {
         for gap in 0..=3 {
             let mut m = Market::new();
             m.read(&stat("X", 100.0, 1.0), T - (60 - gap) * MINUTE_MS);
@@ -909,11 +930,14 @@ mod tests {
         m.read(&stat("X", 100.0, 1.0), T - 60 * MINUTE_MS);
         m.read(&stat("X", 110.0, 3.0), T);
         markets.insert("bybit-perp:XUSDT".to_string(), m);
-        let back = load(&save(&markets)).unwrap();
+        let back = load(&save(&markets), T).unwrap();
         let m = &back["bybit-perp:XUSDT"];
         assert_eq!((m.seen, m.last, m.turnover), (T, 110.0, 3.0));
-        assert_eq!(m.ago(T, 60).0, Some(100.0));
-        assert!(load(b"TSCR1\x05\x00\x00\x00").is_none(), "a short file is no history");
-        assert!(load(b"other").is_none());
+        assert_eq!(m.ago(T, &HOUR_AGO).0, Some(100.0));
+        assert_eq!(m.open_interest, Some(10.0), "open interest goes on from its last reading");
+        let later = load(&save(&markets), T + 61 * MINUTE_MS).unwrap();
+        assert_eq!(later["bybit-perp:XUSDT"].open_interest, None, "but not from hours before");
+        assert!(load(b"TSCR1\x05\x00\x00\x00", T).is_none(), "a short file is no history");
+        assert!(load(b"other", T).is_none());
     }
 }

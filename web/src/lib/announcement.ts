@@ -37,7 +37,9 @@ let closed = 0;
 async function check(): Promise<void> {
   try {
     const { announcement: a } = await api.announcement();
-    setAnnouncement(a && a.id !== closed && !seen().includes(a.id) && !worn(a) ? a : null);
+    const next = a && a.id !== closed && !seen().includes(a.id) && !worn(a) ? a : null;
+    // The same one again leaves what is shown alone: a popup's animation would start over.
+    if (next?.id !== announcement()?.id) setAnnouncement(next);
   } catch {
     // Out of reach: what is shown stays.
   }

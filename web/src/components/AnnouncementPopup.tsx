@@ -1,29 +1,31 @@
 /**
  * The owner's popup: a small card at the bottom centre, with tradoor's owl and
  * Bitget's mark linked by signals (lime out, cyan back). It waits a minute from
- * the page's load, and is counted when closed (lib/announcement). Its button
+ * the page's load, and is counted when closed, by the ✕ or Not now
+ * (lib/announcement; Escape is left to the dialogs a reader may be in). Its button
  * opens its link if it has one, else Settings → Trading, where an account is added.
  */
-import { createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { announcement, closePopup } from '../lib/announcement';
 import { Icon } from '../lib/icons';
 import { tl } from '../lib/i18n';
 import { MARKS } from '../lib/exchange-marks';
 import { setOverlay, setSettingsSection } from '../app/ui';
 
-/** From the page's load, not from the announcement's arrival. */
+/** From the page's load (performance.now counts from the navigation), not from this code's arrival. */
 const DELAY_MS = 60_000;
-const loaded = Date.now();
 
 const [ripe, setRipe] = createSignal(false);
+
+/** Bitget's two strokes without its black disc: the tile has its own ground. */
+const MARK = MARKS.bitget.paths.slice(1).map((p) => ({ d: p.d, fill: p.fill, transform: p.t ? `translate(${p.t[0]} ${p.t[1]}) scale(${p.t[2]})` : undefined }));
 
 export default function AnnouncementPopup() {
   let timer: ReturnType<typeof setTimeout> | undefined;
   onMount(() => {
-    if (!ripe()) timer = setTimeout(() => setRipe(true), Math.max(0, DELAY_MS - (Date.now() - loaded)));
+    if (!ripe()) timer = setTimeout(() => setRipe(true), Math.max(0, DELAY_MS - performance.now()));
   });
   onCleanup(() => clearTimeout(timer));
-  const mark = MARKS.bitget.paths.slice(1);
 
   const go = () => {
     closePopup(true);
@@ -34,7 +36,7 @@ export default function AnnouncementPopup() {
   return (
     <Show when={ripe() && announcement()} keyed>
       {(a) => (
-        <div class="popup-live" role="dialog" aria-label={a.title} onKeyDown={(e) => e.key === 'Escape' && closePopup()}>
+        <div class="popup-live" role="dialog" aria-label={a.title}>
           <button class="x" aria-label={tl('Close the announcement')} onClick={() => closePopup()}>
             <Icon name="close" size={10} stroke={2.4} />
           </button>
@@ -46,9 +48,7 @@ export default function AnnouncementPopup() {
             </div>
             <div class="popup-tile">
               <svg viewBox="0 0 32 32">
-                {mark.map((p) => (
-                  <path d={p.d} fill={p.fill} transform={`translate(${p.t?.[0] ?? 0} ${p.t?.[1] ?? 0}) scale(${p.t?.[2] ?? 1})`} />
-                ))}
+                <For each={MARK}>{(p) => <path d={p.d} fill={p.fill} transform={p.transform} />}</For>
               </svg>
             </div>
             <div class="popup-owl">

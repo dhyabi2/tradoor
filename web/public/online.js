@@ -575,7 +575,7 @@
   }
   $('an-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const body = { title: $('an-title').value, body: $('an-body').value, link: $('an-link').value || null, tone: $('an-tone').value, place: $('an-place').value, image: $('an-image').value || null, days: Number($('an-days').value) };
+    const body = { title: $('an-title').value, body: $('an-body').value, link: $('an-link').value || null, tone: $('an-tone').value, place: $('an-place').value, image: $('an-place').value === 'centre' ? $('an-image').value || null : null, days: Number($('an-days').value) };
     const r = await admin('/api/admin/announcement', { method: 'PUT', body: JSON.stringify(body) }).catch(() => null);
     if (r?.ok) {
       set('an-note', 'Published: every reader sees it within a few minutes.');

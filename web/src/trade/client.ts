@@ -17,6 +17,7 @@ import { approveAgent, splitSignature } from './hyperliquid';
 import { setTradeOn } from './present';
 import { settle } from './settle';
 import { cutShort, watchLeaving } from './algo-notice';
+import { noteFills } from './fill-notify';
 import { DEFAULT_GUARDS, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
@@ -109,6 +110,7 @@ export function start(): Worker {
       case 'state': {
         const held = (st: AccountState | undefined) => (st?.positions ?? []).map((p) => p.coin).join();
         const before = held(states()[m.account]);
+        noteFills(accounts().find((a) => a.id === m.account), states()[m.account], m.state);
         setStates((s) => {
           const next = settle(s[m.account], m.state, m.sameFills);
           return next === s[m.account] ? s : { ...s, [m.account]: next };

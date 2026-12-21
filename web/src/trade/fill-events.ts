@@ -1,6 +1,6 @@
 // What a fill means to the person trading, and what they asked to hear and be told about it.
 // Pure: no page, no network. trade/fill-notify holds the signals and does the sending.
-import { SOUND_IDS, type SoundId } from '../lib/sound-logic';
+import type { SoundId } from '../lib/sound-logic';
 import type { AccountState, Fill, OpenOrder } from './protocol';
 
 /** The five things worth a sound or a message. */
@@ -66,7 +66,7 @@ export function fillEvents(seen: Seen, prev: AccountState | undefined, next: Acc
   for (const group of byOrder.values()) {
     const head = group[0]!;
     const size = group.reduce((s, f) => s + f.size, 0);
-    const held = prev?.positions.find((p) => p.coin === head.coin)?.size ?? 0;
+    const held = heldBy(prev, head);
     out.push({
       kind: kindOf(head, held, seen.exits.get(head.oid)),
       coin: head.coin,
@@ -79,6 +79,12 @@ export function fillEvents(seen: Seen, prev: AccountState | undefined, next: Acc
     });
   }
   return out;
+}
+
+/** The signed position a fill acted on. Held both ways (Bitget's hedge mode), a coin has a long and a short: the one this fill's side would close. */
+export function heldBy(prev: AccountState | undefined, f: Fill): number {
+  const of = (prev?.positions ?? []).filter((p) => p.coin === f.coin);
+  return (of.find((p) => f.buy === p.size < 0) ?? of[0])?.size ?? 0;
 }
 
 /** An entry, a take profit, a stop, another close, or a liquidation. `held` is the signed position before. */
@@ -102,9 +108,6 @@ export interface KindPrefs {
 export interface NotifyPrefs {
   /** The master switch: off, no sound and no message for any fill. */
   on: boolean;
-  /** Telegram and Discord only hear of these accounts' fills on a testnet or on the real one, as chosen. */
-  testnet: boolean;
-  live: boolean;
   kinds: Record<FillKind, KindPrefs>;
 }
 
@@ -126,8 +129,6 @@ export const KIND_HINTS: Record<FillKind, string> = {
 
 export const NOTIFY_DEFAULTS: NotifyPrefs = {
   on: true,
-  testnet: true,
-  live: true,
   kinds: {
     entry: { sound: true, tone: 'pop', volume: 0.6, telegram: false, discord: false },
     tp: { sound: true, tone: 'coin', volume: 0.7, telegram: false, discord: false },
@@ -140,7 +141,7 @@ export const NOTIFY_DEFAULTS: NotifyPrefs = {
 const flag = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
 
 /** Stored settings as they read: anything missing or wrong is the default. */
-export function readNotifyPrefs(raw: unknown): NotifyPrefs {
+export function readNotifyPrefs(raw: unknown, sounds: readonly string[]): NotifyPrefs {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const ks = (r.kinds && typeof r.kinds === 'object' ? r.kinds : {}) as Record<string, Partial<KindPrefs> | null>;
   const kinds = {} as Record<FillKind, KindPrefs>;
@@ -149,17 +150,17 @@ export function readNotifyPrefs(raw: unknown): NotifyPrefs {
     const s = ks[k] ?? {};
     kinds[k] = {
       sound: flag(s.sound, d.sound),
-      tone: SOUND_IDS.includes(s.tone as SoundId) ? (s.tone as SoundId) : d.tone,
+      tone: sounds.includes(s.tone as string) ? (s.tone as SoundId) : d.tone,
       volume: typeof s.volume === 'number' && s.volume >= 0 && s.volume <= 1 ? s.volume : d.volume,
       telegram: flag(s.telegram, d.telegram),
       discord: flag(s.discord, d.discord),
     };
   }
-  return { on: flag(r.on, NOTIFY_DEFAULTS.on), testnet: flag(r.testnet, NOTIFY_DEFAULTS.testnet), live: flag(r.live, NOTIFY_DEFAULTS.live), kinds };
+  return { on: flag(r.on, NOTIFY_DEFAULTS.on), kinds };
 }
 
-/** Whether an account on `network` is heard of at all. */
-export const heard = (p: NotifyPrefs, network: string): boolean => p.on && (network === 'testnet' ? p.testnet : p.live);
+/** Whether an account on `network` is heard of at all: testnet accounts only, a live one is never announced. */
+export const heard = (p: NotifyPrefs, network: string): boolean => p.on && network === 'testnet';
 
 const ICONS: Record<FillKind, string> = { entry: '🟢', tp: '🎯', sl: '🛑', close: '⚪', liq: '💥' };
 

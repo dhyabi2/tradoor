@@ -25,6 +25,18 @@ pub struct Notifier {
     budget: std::sync::Mutex<std::collections::HashMap<String, (f64, std::time::Instant)>>,
 }
 
+/// Which kinds of place a message may go to.
+#[derive(Clone, Copy)]
+pub struct Places {
+    pub telegram: bool,
+    pub discord: bool,
+    pub push: bool,
+}
+
+impl Places {
+    pub const ALL: Places = Places { telegram: true, discord: true, push: true };
+}
+
 /// Messages a browser may be sent at once, and how many more a minute after.
 pub const BURST: f64 = 30.0;
 pub const PER_MIN: f64 = 10.0;
@@ -40,18 +52,23 @@ impl Notifier {
     /// Queue a message, written in each place's own hours, to every place this
     /// browser has turned on.
     pub async fn send_to_owner(&self, owner: &str, text: impl Fn(i32) -> String) {
+        self.send_to_owner_on(owner, Places::ALL, text).await;
+    }
+
+    /// The same, to the kinds of place `on` names only.
+    pub async fn send_to_owner_on(&self, owner: &str, on: Places, text: impl Fn(i32) -> String) {
         if !self.spend(owner) {
             tracing::warn!(owner = short_owner(owner), "nothing told: this browser was sent too many messages of late");
             return;
         }
         let mut told = false;
-        if let Some(telegram) = &self.telegram {
+        if let Some(telegram) = self.telegram.as_ref().filter(|_| on.telegram) {
             told |= telegram.send_to_owner(owner, &text).await;
         }
-        if let Some(discord) = &self.discord {
+        if let Some(discord) = self.discord.as_ref().filter(|_| on.discord) {
             told |= discord.send_to_owner(owner, &text).await;
         }
-        if let Some(push) = &self.push {
+        if let Some(push) = self.push.as_ref().filter(|_| on.push) {
             told |= push.send_to_owner(owner, &text).await;
         }
         if !told {
@@ -159,9 +176,11 @@ pub async fn me(State(state): State<AppState>, headers: HeaderMap, Json(body): J
         return Err(ApiError::bad_request("text is the message to send"));
     }
     let Some(notify) = state.notify.clone() else { return Ok(Json(json!({ "sent": false }))) };
+    // A page may leave a kind of place out (`"telegram": false`); left unsaid, a place is told.
+    let on = Places { telegram: body["telegram"].as_bool().unwrap_or(true), discord: body["discord"].as_bool().unwrap_or(true), push: body["push"].as_bool().unwrap_or(true) };
     let linked = notify.linked(&owner).await?;
     if linked {
-        notify.send_to_owner(&owner, |_| text.clone()).await;
+        notify.send_to_owner_on(&owner, on, |_| text.clone()).await;
     }
     Ok(Json(json!({ "sent": linked })))
 }

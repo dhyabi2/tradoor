@@ -9,6 +9,10 @@ import { VenueLogo } from './venue-logo';
 import { AccountRow, AddAccount, GuardsBox, Vault, type NetTag } from './AccountsView';
 import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, protectPrefs, setChartPrefs, setClosePrefs, setJournalSync, setProtectPrefs, start, journalSync, trade, type FillMarks, type ProtectPrefs } from './client';
 import { WheelNum } from './WheelNum';
+import { FILL_KINDS, KIND_HINTS, KIND_NAMES, NOTIFY_DEFAULTS, type FillKind, type KindPrefs } from './fill-events';
+import { notifyPrefs, playKind, setNotifyPrefs } from './fill-notify';
+import type { SoundId } from '../lib/sound-logic';
+import { SOUND_NAMES } from '../lib/sounds';
 import { Group, Line } from './rows';
 import { Switch } from '../components/controls';
 import { addable, VENUE_LIST, VENUE_NAME, type Venue } from './protocol';
@@ -27,6 +31,7 @@ const TABS = [
   { id: 'journal', label: 'Journal' },
   { id: 'chart', label: 'Chart' },
   { id: 'protect', label: 'Protection' },
+  { id: 'notify', label: 'Notifications' },
 ] as const;
 
 const ABOUT: Record<Venue, string> = {
@@ -163,11 +168,66 @@ export default function TradingSettings() {
       <Show when={tab() === 'protect'}>
         <Protection />
       </Show>
+      <Show when={tab() === 'notify'}>
+        <FillNotifications />
+      </Show>
     </div>
   );
 }
 
 /** Liquidation protection: on or off, how near it warns and acts, and what it does. */
+/** What each fill of the order system does: a sound here, and a message to Telegram and Discord. */
+function FillNotifications() {
+  const p = notifyPrefs;
+  const flat = { display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap', 'justify-content': 'flex-end' } as const;
+  const setKind = (k: FillKind, patch: Partial<KindPrefs>) => setNotifyPrefs({ ...p(), kinds: { ...p().kinds, [k]: { ...p().kinds[k], ...patch } } });
+  return (
+    <div class="om-set">
+      <Group title="Order fills">
+        <Line title="Tell me about fills" desc="For testnet accounts: a sound in this page, and a message to the Telegram and Discord you linked (Settings, Telegram). Set each below. Live accounts are not announced.">
+          <Switch on={p().on} label={tl('Tell me about fills')} onChange={(on) => setNotifyPrefs({ ...p(), on })} />
+        </Line>
+      </Group>
+      <For each={FILL_KINDS}>
+        {(k) => (
+          <Group title={KIND_NAMES[k]}>
+            <Line title="Sound" desc={KIND_HINTS[k]} off={!p().on} stack>
+              <div style={flat}>
+                <Switch on={p().kinds[k].sound} label={tl('Sound')} onChange={(sound) => setKind(k, { sound })} />
+                <select class="box" disabled={!p().on || !p().kinds[k].sound} onChange={(e) => setKind(k, { tone: e.currentTarget.value as SoundId })}>
+                  <For each={Object.keys(SOUND_NAMES) as SoundId[]}>
+                    {(id) => (
+                      <option value={id} selected={p().kinds[k].tone === id}>
+                        {tl(SOUND_NAMES[id])}
+                      </option>
+                    )}
+                  </For>
+                </select>
+                <input type="range" min="0" max="100" step="5" disabled={!p().on || !p().kinds[k].sound} value={Math.round(p().kinds[k].volume * 100)} style={{ width: '110px', 'accent-color': 'var(--primary)' }} onChange={(e) => setKind(k, { volume: Number(e.currentTarget.value) / 100 })} />
+                <span class="num dim">{Math.round(p().kinds[k].volume * 100)}%</span>
+                <button class="tb" onClick={() => playKind(p().kinds[k].tone, p().kinds[k].volume)}>
+                  {tl('Preview')}
+                </button>
+              </div>
+            </Line>
+            <Line title="Telegram" desc="A message to your linked Telegram chats." off={!p().on}>
+              <Switch on={p().kinds[k].telegram} label={`${tl(KIND_NAMES[k])}: Telegram`} onChange={(telegram) => setKind(k, { telegram })} />
+            </Line>
+            <Line title="Discord" desc="A direct message to your linked Discord." off={!p().on}>
+              <Switch on={p().kinds[k].discord} label={`${tl(KIND_NAMES[k])}: Discord`} onChange={(discord) => setKind(k, { discord })} />
+            </Line>
+          </Group>
+        )}
+      </For>
+      <div class="om-foot">
+        <button class="tb" onClick={() => setNotifyPrefs(NOTIFY_DEFAULTS)}>
+          {tl('Back to the defaults')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Protection() {
   const o = protectPrefs;
   const ACTIONS: { id: ProtectPrefs['action']; label: string; tip: string }[] = [

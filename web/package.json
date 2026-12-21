@@ -20,7 +20,7 @@
     {
       "name": "engine worker js",
       "path": "dist/assets/worker-*.js",
-      "limit": "30.8 kB"
+      "limit": "30.9 kB"
     },
     {
       "name": "history worker js",

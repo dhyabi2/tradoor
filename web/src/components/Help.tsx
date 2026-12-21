@@ -47,7 +47,7 @@ const SECTIONS: { id: string; title: string; rows: Row[]; trading?: boolean }[] 
       { what: 'Price scale upside down, and back', keys: k('Alt I') },
       { what: 'Zoom time', mouse: 'wheel' },
       { what: 'Pan time sideways', mouse: 'Ctrl + wheel' },
-      { what: 'Zoom time about the pointer, the bar under it stays put', mouse: 'Alt + wheel' },
+      { what: 'Zoom the chart about the pointer, time and price together, as a picture: candles keep their shape', mouse: 'Alt + wheel' },
       { what: 'Zoom time on every chart at once', mouse: 'Alt + Shift + wheel' },
       { what: 'Back to your default zoom and offset (set in the chart menu)', mouse: 'double-click the time axis' },
       { what: 'Pan time; up or down moves the price', mouse: 'drag' },

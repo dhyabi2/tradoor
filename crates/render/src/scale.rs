@@ -268,14 +268,16 @@ impl PriceScale {
         }
     }
 
-    /// Stretch or squeeze the range around its centre, keeping its span (in
-    /// transformed units) within `[min_span, max_span]`.
-    pub fn zoom(&mut self, factor: f64, min_span: f64, max_span: f64) {
+    /// Stretch or squeeze the range around its centre, or the price at height `at`,
+    /// keeping its span (in transformed units) within `[min_span, max_span]`.
+    pub fn zoom(&mut self, factor: f64, min_span: f64, max_span: f64, at: Option<f64>) {
         let (lo, hi) = self.range;
         let span = ((hi - lo) * factor).within(min_span, max_span.max(min_span));
-        let mid = (lo + hi) / 2.0;
-        if span.is_finite() && span > 0.0 {
-            self.range = (mid - span / 2.0, mid + span / 2.0);
+        // The share of the range below the point that holds still.
+        let share = at.map_or(0.5, |y| (self.transform(self.price(y)) - lo) / (hi - lo));
+        let from = lo + (hi - lo - span) * share;
+        if span.is_finite() && span > 0.0 && from.is_finite() {
+            self.range = (from, from + span);
         }
     }
 }

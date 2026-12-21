@@ -4546,7 +4546,7 @@ impl Chart {
                 }
             }
             Drag::PriceAxis { pane, last_y } => {
-                self.zoom_price(pane, (f64::from(y - last_y) * 0.004).exp());
+                self.zoom_price(pane, (f64::from(y - last_y) * 0.004).exp(), None);
                 self.drag = Drag::PriceAxis { pane, last_y: y };
             }
             Drag::TimeAxis { last_x } => {
@@ -4978,15 +4978,22 @@ impl Chart {
             Zone::PriceAxis(p) if dy != 0.0 => {
                 // The same scaling as dragging the axis, without a limit: scrolling
                 // up narrows the range, down widens it. Autoscale turns off.
-                self.zoom_price(p, (f64::from(dy) * 0.002).exp());
+                self.zoom_price(p, (f64::from(dy) * 0.002).exp(), None);
                 true
             }
-            Zone::Plot(_) | Zone::TimeAxis => {
+            zone @ (Zone::Plot(_) | Zone::TimeAxis) => {
                 if dx.abs() > dy.abs() {
                     self.time.pan(f64::from(-dx));
                 } else {
-                    let at = self.zoom_anchor(x, pin);
+                    let (at, before) = (self.zoom_anchor(x, pin), self.time.bar_spacing);
                     self.time.zoom_at(at, (-f64::from(dy) * 0.002).exp());
+                    // Pinned, the pane's prices zoom with time, about the pointer: the picture keeps its shape.
+                    if let (true, Zone::Plot(p)) = (pin, zone) {
+                        let by = before / self.time.bar_spacing;
+                        if (by - 1.0).abs() > 1e-9 {
+                            self.zoom_price(p, by, Some(f64::from(y)));
+                        }
+                    }
                 }
                 true
             }
@@ -5124,7 +5131,7 @@ impl Chart {
         Some(self.timeframe.align(first + slot * step))
     }
 
-    fn zoom_price(&mut self, pane: usize, factor: f64) {
+    fn zoom_price(&mut self, pane: usize, factor: f64, at: Option<f64>) {
         let Some(group) = self.panes.get(pane).map(|v| v.group) else { return };
         // Never narrower than a few price steps — past that the axis runs out of
         // float precision and every candle becomes a full-height stripe — and
@@ -5144,7 +5151,7 @@ impl Chart {
                 ScaleMode::Normal => (unit * 4.0, (mid + (hi - lo)).max(unit) * 1000.0),
                 ScaleMode::Log => (unit * 4.0 / mid.max(unit), 20.0),
             };
-            scale.zoom(factor, min_span, max_span);
+            scale.zoom(factor, min_span, max_span, at);
         });
     }
 
@@ -5951,10 +5958,18 @@ mod tests {
         assert!(c.wheel(400.0, 200.0, 0.0, 240.0, false));
         assert!((c.time.x(newest) - x).abs() < 1e-6, "zooming out keeps the newest bar where it was");
 
-        let before = c.time.logical(400.0);
+        let (before, spacing) = (c.time.logical(400.0), c.time.bar_spacing);
+        let (scale, auto) = (c.panes[0].scale, c.auto_scale());
         assert!(c.wheel(400.0, 200.0, 0.0, -120.0, true));
         assert!((c.time.logical(400.0) - before).abs() < 1e-6, "pinned, the bar under the pointer stays");
         assert!((c.time.x(newest) - x).abs() > 1.0);
+        // And the prices zoom with it, about the pointer, as a picture would.
+        let now = c.panes[0].scale;
+        assert!((now.price(200.0) - scale.price(200.0)).abs() < 1e-6, "the price under the pointer stays");
+        let (stretch, squeeze) = (c.time.bar_spacing / spacing, (scale.range.1 - scale.range.0) / (now.range.1 - now.range.0));
+        assert!(auto && !c.auto_scale() && (stretch - squeeze).abs() < 1e-9, "{stretch} against {squeeze}");
+        c.render(1_800_000_000_000);
+        assert_eq!(c.panes[0].scale.range, now.range, "kept once drawn");
 
         c.time.pan(100.0 * c.time.bar_spacing);
         assert!(c.time.right_offset < 0.0);

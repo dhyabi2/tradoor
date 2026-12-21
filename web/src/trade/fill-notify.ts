@@ -5,7 +5,7 @@ import { createSignal } from 'solid-js';
 import { authHeaders } from '../lib/owner';
 import { readJson, writePref } from '../lib/prefs';
 import { SOUND_IDS, type SoundId } from '../lib/sound-logic';
-import { eventKey, fillEvents, fillText, heard, merge, newSeen, readNotifyPrefs, type FillEvent, type NotifyPrefs, type Seen } from './fill-events';
+import { eventKey, fillEvents, fillText, merge, newSeen, readNotifyPrefs, type FillEvent, type NotifyPrefs, type Seen } from './fill-events';
 import type { AccountRef, AccountState } from './protocol';
 
 const KEY = 'fillNotify';
@@ -56,5 +56,5 @@ export function noteFills(a: AccountRef | undefined, prev: AccountState | undefi
   if (!s) seen.set(a.id, (s = newSeen(Date.now())));
   // Read even while turned off, so turning it on tells of nothing past.
   const events = fillEvents(s, prev, next);
-  if (heard(notifyPrefs(), a.network)) for (const e of events) announce(e, a);
+  if (notifyPrefs().on) for (const e of events) announce(e, a);
 }

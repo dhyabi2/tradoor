@@ -182,7 +182,7 @@ function FillNotifications() {
   return (
     <div class="om-set">
       <Group title="Order fills">
-        <Line title="Tell me about fills" desc="A sound in this page, and a message to the Telegram and Discord linked in Settings → Notifications. Testnet accounts only, while tradoor is open.">
+        <Line title="Tell me about fills" desc="A sound in this page, and a message to the Telegram and Discord linked in Settings → Notifications, while tradoor is open.">
           <Switch on={p().on} label={tl('Tell me about fills')} onChange={(on) => setNotifyPrefs({ on })} />
         </Line>
         <For each={FILL_KINDS}>

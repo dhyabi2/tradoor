@@ -1,5 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert';
-import { fillEvents, fillText, heard, kindOf, merge, newSeen, NOTIFY_DEFAULTS, readNotifyPrefs, type FillEvent } from './fill-events.ts';
+import { fillEvents, fillText, firedBy, kindOf, merge, newSeen, NOTIFY_DEFAULTS, readNotifyPrefs, type FillEvent } from './fill-events.ts';
 import type { AccountState, Fill, OpenOrder, Position } from './protocol.ts';
 
 const SOUNDS = ['pop', 'coin', 'thud', 'click', 'alarm'];
@@ -22,7 +22,7 @@ Deno.test('history that comes after the first, empty state is not an event; a la
 
 Deno.test('a take profit and a stop are known by the order they were, gone from the open list', () => {
   const seen = newSeen(START);
-  const before = state([], [order(5, 'Take Profit Market'), order(6, 'Stop Market')]);
+  const before = state([], [order(5, 'Take Profit Market', { trigger: 110 }), order(6, 'Stop Market')]);
   fillEvents(seen, undefined, before);
   const close = { dir: 'Close Long', buy: false };
   assertEquals(fillEvents(seen, before, state([fill({ ...close, oid: 5 }), fill({ ...close, oid: 6 }), fill({ ...close, oid: 7 })])).map((e) => e.kind), ['tp', 'sl', 'close']);
@@ -55,8 +55,9 @@ Deno.test('a fill without Open or Close reads the position it acted on, both sid
 Deno.test('a position already gone when its closing fill is read: its pnl or its order says it closed', () => {
   const sell = fill({ dir: 'Sell', buy: false });
   assertEquals(kindOf({ ...sell, pnl: -3 }, false), 'close');
-  assertEquals(kindOf(sell, false, { kind: 'sl', trigger: 90, reduceOnly: true }), 'sl');
-  assertEquals(kindOf(sell, false, { kind: 'sl', trigger: 90, reduceOnly: false }), 'entry', 'a stop that opens');
+  const stop = { kind: 'sl' as const, coin: 'BTC', buy: false, trigger: 90, reduceOnly: true, gone: 0 };
+  assertEquals(kindOf(sell, false, stop), 'sl');
+  assertEquals(kindOf(sell, false, { ...stop, reduceOnly: false }), 'entry', 'a stop that opens');
 });
 
 Deno.test('stored settings read with defaults for what is missing or wrong', () => {
@@ -65,12 +66,29 @@ Deno.test('stored settings read with defaults for what is missing or wrong', () 
   assertEquals(p, { on: false, kinds: { ...NOTIFY_DEFAULTS.kinds, tp: { ...NOTIFY_DEFAULTS.kinds.tp, telegram: true } } });
 });
 
-Deno.test('only testnet accounts are heard, and nothing when off', () => {
-  assertEquals([heard(NOTIFY_DEFAULTS, 'testnet'), heard(NOTIFY_DEFAULTS, 'mainnet'), heard({ ...NOTIFY_DEFAULTS, on: false }, 'testnet')], [true, false, false]);
+Deno.test('a stop or take profit whose order the fill does not name is known by the price it reached', () => {
+  const seen = newSeen(START);
+  const before = state([], [order(5, 'Take Profit Market', { trigger: 110 }), order(6, 'Stop Market', { trigger: 90 })]);
+  fillEvents(seen, undefined, before, START);
+  const close = (price: number) => fillEvents(seen, before, state([fill({ dir: 'Close Long', buy: false, oid: 99 + price, price })]), START)[0]!.kind;
+  assertEquals([close(110.05), close(89.5), close(100), close(109)], ['tp', 'sl', 'close', 'close']);
+  const short = new Map([[1, { kind: 'sl' as const, coin: 'BTC', buy: true, trigger: 110, reduceOnly: true, gone: 0 }]]);
+  assertEquals([firedBy(short, fill({ buy: true, price: 110.3 }))?.kind, firedBy(short, fill({ buy: true, price: 100 })), firedBy(short, fill({ buy: false, price: 111 }))], ['sl', undefined, undefined]);
+});
+
+Deno.test('a stop gone from the open list is kept a minute for its fill, then forgotten', () => {
+  const seen = newSeen(START);
+  fillEvents(seen, undefined, state([], [order(6, 'Stop Market')]), START);
+  fillEvents(seen, undefined, state([]), START + 1);
+  fillEvents(seen, undefined, state([]), START + 50_000);
+  assertEquals(seen.exits.size, 1);
+  fillEvents(seen, undefined, state([]), START + 70_000);
+  assertEquals(seen.exits.size, 0);
 });
 
 Deno.test('the message names the event, side, size, price, pnl and account', () => {
   const e: FillEvent = { kind: 'sl', coin: 'BTC', buy: false, size: 0.1 + 0.2, price: 64000.123456, pnl: -1234.5, oid: 1 };
+  assertEquals(fillText({ ...e, kind: 'tp' }, { label: 'Bitget main', venue: 'bitget', network: 'mainnet' }).split('\n')[1], 'Sold 0.3 @ 64,000.10 · PnL −$1,234.50 · Bitget main', 'a live account by its name alone');
   assertEquals(fillText(e, { label: 'Main', venue: 'hyperliquid', network: 'testnet' }), '🛑 Stop loss hit: BTC Long\nSold 0.3 @ 64,000.10 · PnL −$1,234.50 · Main (Testnet)');
   assertEquals(fillText({ ...e, kind: 'entry', size: 0.0000001, price: 0.5123456 }, { label: 'Training', venue: 'paper', network: 'testnet' }).split('\n')[1], 'Sold 0.0000001 @ 0.512346 · Training');
 });

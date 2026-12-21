@@ -21,12 +21,19 @@ export interface FillEvent {
   oid: number;
 }
 
-/** A take profit or a stop that rested: what it was, and the price it waited for. */
-interface Exit {
+/** A take profit or a stop that rested: what it was, the side it closes, and the price it waited for. */
+export interface Exit {
   kind: 'tp' | 'sl';
+  coin: string;
+  buy: boolean;
   trigger: number | null;
   reduceOnly: boolean;
+  /** When it left the open list (ms), 0 while it rests. */
+  gone: number;
 }
+
+/** A stop or take profit gone this long is forgotten: its fill, when it filled, came before. */
+const EXIT_KEPT_MS = 60_000;
 
 /** What is remembered of an account between updates. */
 export interface Seen {
@@ -51,24 +58,51 @@ export function exitOf(o: OpenOrder): 'tp' | 'sl' | null {
  * moment later, so history is told by its time and not by its place. `prev` is the state before, for the
  * position a fill without Open or Close (Lighter's) acted on.
  */
-export function fillEvents(seen: Seen, prev: AccountState | undefined, next: AccountState): FillEvent[] {
+export function fillEvents(seen: Seen, prev: AccountState | undefined, next: AccountState, now = Date.now()): FillEvent[] {
+  const open = new Set<number>();
   for (const o of next.orders) {
     const kind = exitOf(o);
+    if (!kind) continue;
+    open.add(o.oid);
+    const had = seen.exits.get(o.oid);
     // Training names a stop by the price now: once the price is past its trigger it reads as a take
     // profit. What it was first, at that trigger, is what it is.
-    if (kind && seen.exits.get(o.oid)?.trigger !== o.trigger) seen.exits.set(o.oid, { kind, trigger: o.trigger, reduceOnly: o.reduceOnly });
+    if (had?.trigger !== o.trigger) seen.exits.set(o.oid, { kind, coin: o.coin, buy: o.buy, trigger: o.trigger, reduceOnly: o.reduceOnly, gone: 0 });
+    else had.gone = 0;
+  }
+  for (const [oid, x] of seen.exits) {
+    if (open.has(oid)) continue;
+    if (!x.gone) x.gone = now;
+    else if (now - x.gone > EXIT_KEPT_MS) seen.exits.delete(oid);
   }
   const out = new Map<string, FillEvent>();
   for (const f of next.fills) {
     if (f.time < seen.since || seen.told.has(f.tid)) continue;
     seen.told.add(f.tid);
     const closes = !!prev?.positions.some((p) => p.coin === f.coin && p.size < 0 === f.buy);
-    const e: FillEvent = { kind: kindOf(f, closes, seen.exits.get(f.oid)), coin: f.coin, buy: f.buy, size: f.size, price: f.price, pnl: f.pnl, oid: f.oid };
+    const e: FillEvent = { kind: kindOf(f, closes, seen.exits.get(f.oid) ?? firedBy(seen.exits, f)), coin: f.coin, buy: f.buy, size: f.size, price: f.price, pnl: f.pnl, oid: f.oid };
     const key = eventKey(e);
     const had = out.get(key);
     out.set(key, had ? merge(had, e) : e);
   }
   return [...out.values()];
+}
+
+/**
+ * The take profit or stop a fill came from, where the exchange gives the order it fired another id (Bitget's
+ * and Gate's, whose TP / SL are orders of their own): one of the coin's, on the fill's side, whose trigger the
+ * fill's price reached. A close by hand fills between the two, short of both.
+ */
+export function firedBy(exits: Map<number, Exit>, f: Fill): Exit | undefined {
+  let best: Exit | undefined;
+  for (const x of exits.values()) {
+    if (x.coin !== f.coin || x.buy !== f.buy || !x.trigger) continue;
+    // A sell's stop is below the price and fills at or under it, its take profit above and at or over; a buy's the other way.
+    const under = (x.kind === 'sl') !== f.buy;
+    const reached = under ? f.price <= x.trigger * 1.001 : f.price >= x.trigger * 0.999;
+    if (reached && (!best || Math.abs(f.price - x.trigger) < Math.abs(f.price - best.trigger!))) best = x;
+  }
+  return best;
 }
 
 /** One order's fills share it. The coin too: Training gives every liquidation the id 0. */
@@ -154,8 +188,6 @@ export function readNotifyPrefs(raw: unknown, sounds: readonly string[]): Notify
   return { on: flag(r.on, NOTIFY_DEFAULTS.on), kinds };
 }
 
-/** Whether an account on `network` is heard of at all: testnet accounts only, a live one is never announced. */
-export const heard = (p: NotifyPrefs, network: string): boolean => p.on && network === 'testnet';
 
 const ICONS: Record<FillKind, string> = { entry: '🟢', tp: '🎯', sl: '🛑', close: '⚪', liq: '💥' };
 

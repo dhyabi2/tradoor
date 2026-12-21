@@ -9,8 +9,8 @@ import { VenueLogo } from './venue-logo';
 import { AccountRow, AddAccount, GuardsBox, Vault, type NetTag } from './AccountsView';
 import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, protectPrefs, setChartPrefs, setClosePrefs, setJournalSync, setProtectPrefs, start, journalSync, trade, type FillMarks, type ProtectPrefs } from './client';
 import { WheelNum } from './WheelNum';
-import { FILL_KINDS, KIND_HINTS, KIND_NAMES, NOTIFY_DEFAULTS, type FillKind, type KindPrefs } from './fill-events';
-import { notifyPrefs, playKind, setNotifyPrefs } from './fill-notify';
+import { FILL_KINDS, KIND_HINTS, KIND_NAMES, NOTIFY_DEFAULTS, type KindPrefs } from './fill-events';
+import { notifyPrefs, playTone, setNotifyPrefs } from './fill-notify';
 import type { SoundId } from '../lib/sound-logic';
 import { SOUND_NAMES } from '../lib/sounds';
 import { Group, Line } from './rows';
@@ -176,49 +176,49 @@ export default function TradingSettings() {
 }
 
 /** Liquidation protection: on or off, how near it warns and acts, and what it does. */
-/** What each fill of the order system does: a sound here, and a message to Telegram and Discord. */
+/** What a fill does, by its kind: a sound here, and a message to Telegram and Discord. */
 function FillNotifications() {
   const p = notifyPrefs;
-  const flat = { display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap', 'justify-content': 'flex-end' } as const;
-  const setKind = (k: FillKind, patch: Partial<KindPrefs>) => setNotifyPrefs({ ...p(), kinds: { ...p().kinds, [k]: { ...p().kinds[k], ...patch } } });
   return (
     <div class="om-set">
       <Group title="Order fills">
-        <Line title="Tell me about fills" desc="For testnet accounts: a sound in this page, and a message to the Telegram and Discord you linked (Settings, Telegram). Set each below. Live accounts are not announced.">
-          <Switch on={p().on} label={tl('Tell me about fills')} onChange={(on) => setNotifyPrefs({ ...p(), on })} />
+        <Line title="Tell me about fills" desc="A sound in this page, and a message to the Telegram and Discord linked in Settings → Notifications. Testnet accounts only, while tradoor is open.">
+          <Switch on={p().on} label={tl('Tell me about fills')} onChange={(on) => setNotifyPrefs({ on })} />
         </Line>
-      </Group>
-      <For each={FILL_KINDS}>
-        {(k) => (
-          <Group title={KIND_NAMES[k]}>
-            <Line title="Sound" desc={KIND_HINTS[k]} off={!p().on} stack>
-              <div style={flat}>
-                <Switch on={p().kinds[k].sound} label={tl('Sound')} onChange={(sound) => setKind(k, { sound })} />
-                <select class="box" disabled={!p().on || !p().kinds[k].sound} onChange={(e) => setKind(k, { tone: e.currentTarget.value as SoundId })}>
+        <For each={FILL_KINDS}>
+          {(k) => {
+            const u = () => p().kinds[k];
+            const set = (patch: Partial<KindPrefs>) => setNotifyPrefs({ kinds: { ...p().kinds, [k]: { ...u(), ...patch } } });
+            const Place = (x: { id: 'telegram' | 'discord'; name: string }) => (
+              <label class="om-fill-to">
+                <Switch on={u()[x.id]} label={`${tl(KIND_NAMES[k])}: ${x.name}`} onChange={(on) => set({ [x.id]: on })} />
+                <span>{x.name}</span>
+              </label>
+            );
+            return (
+              <Line title={KIND_NAMES[k]} desc={KIND_HINTS[k]} off={!p().on} stack>
+                <Switch on={u().sound} label={`${tl(KIND_NAMES[k])}: ${tl('Sound')}`} onChange={(sound) => set({ sound })} />
+                <select class="box" aria-label={tl('Sound')} disabled={!u().sound} onChange={(e) => set({ tone: e.currentTarget.value as SoundId })}>
                   <For each={Object.keys(SOUND_NAMES) as SoundId[]}>
                     {(id) => (
-                      <option value={id} selected={p().kinds[k].tone === id}>
+                      <option value={id} selected={u().tone === id}>
                         {tl(SOUND_NAMES[id])}
                       </option>
                     )}
                   </For>
                 </select>
-                <input type="range" min="0" max="100" step="5" disabled={!p().on || !p().kinds[k].sound} value={Math.round(p().kinds[k].volume * 100)} style={{ width: '110px', 'accent-color': 'var(--primary)' }} onChange={(e) => setKind(k, { volume: Number(e.currentTarget.value) / 100 })} />
-                <span class="num dim">{Math.round(p().kinds[k].volume * 100)}%</span>
-                <button class="tb" onClick={() => playKind(p().kinds[k].tone, p().kinds[k].volume)}>
-                  {tl('Preview')}
+                <input class="om-fill-vol" type="range" min="0" max="100" step="5" aria-label={tl('Volume')} disabled={!u().sound} value={Math.round(u().volume * 100)} onChange={(e) => set({ volume: Number(e.currentTarget.value) / 100 })} />
+                <span class="num dim om-fill-pct">{Math.round(u().volume * 100)}%</span>
+                <button class="tb om-fill-play" onClick={() => playTone(u().tone, u().volume)}>
+                  <span>{tl('Preview')}</span>
                 </button>
-              </div>
-            </Line>
-            <Line title="Telegram" desc="A message to your linked Telegram chats." off={!p().on}>
-              <Switch on={p().kinds[k].telegram} label={`${tl(KIND_NAMES[k])}: Telegram`} onChange={(telegram) => setKind(k, { telegram })} />
-            </Line>
-            <Line title="Discord" desc="A direct message to your linked Discord." off={!p().on}>
-              <Switch on={p().kinds[k].discord} label={`${tl(KIND_NAMES[k])}: Discord`} onChange={(discord) => setKind(k, { discord })} />
-            </Line>
-          </Group>
-        )}
-      </For>
+                <Place id="telegram" name="Telegram" />
+                <Place id="discord" name="Discord" />
+              </Line>
+            );
+          }}
+        </For>
+      </Group>
       <div class="om-foot">
         <button class="tb" onClick={() => setNotifyPrefs(NOTIFY_DEFAULTS)}>
           {tl('Back to the defaults')}

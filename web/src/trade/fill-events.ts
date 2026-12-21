@@ -1,13 +1,14 @@
 // What a fill means to the person trading, and what they asked to hear and be told about it.
 // Pure: no page, no network. trade/fill-notify holds the signals and does the sending.
+import { formatPrice } from '../lib/format';
 import type { SoundId } from '../lib/sound-logic';
-import type { AccountState, Fill, OpenOrder } from './protocol';
+import { netName, type AccountRef, type AccountState, type Fill, type OpenOrder } from './protocol';
 
 /** The five things worth a sound or a message. */
 export const FILL_KINDS = ['entry', 'tp', 'sl', 'close', 'liq'] as const;
 export type FillKind = (typeof FILL_KINDS)[number];
 
-/** One order's fills of one update, as one event: partial fills of an order arrive together and count once. */
+/** One order's fills, as one event: an order filled in parts counts once. */
 export interface FillEvent {
   kind: FillKind;
   coin: string;
@@ -18,82 +19,76 @@ export interface FillEvent {
   price: number;
   pnl: number;
   oid: number;
-  /** Fill ids, to be sure one is not told twice. */
-  keys: string[];
+}
+
+/** A take profit or a stop that rested: what it was, and the price it waited for. */
+interface Exit {
+  kind: 'tp' | 'sl';
+  trigger: number | null;
+  reduceOnly: boolean;
 }
 
 /** What is remembered of an account between updates. */
 export interface Seen {
-  /** Fills already told of (or there before this tab began watching). */
-  fills: Set<string>;
-  /** The orders that were take profits and stops, by id: they leave the open list as they fill. */
-  exits: Map<number, 'tp' | 'sl'>;
+  /** Watched from this time: older fills are history, whichever update brings them. */
+  since: number;
+  /** Fills already told of. */
+  told: Set<number>;
+  /** By order id: they leave the open list as they fill. */
+  exits: Map<number, Exit>;
 }
 
-export const newSeen = (): Seen => ({ fills: new Set(), exits: new Map() });
-export const fillKey = (f: Fill): string => `${f.tid}|${f.oid}|${f.time}`;
+export const newSeen = (since: number): Seen => ({ since, told: new Set(), exits: new Map() });
 
-/** A resting order that exits: its kind in words says take profit or stop; null for any other. */
+/** A resting order's kind in words says take profit or stop; null for any other. */
 export function exitOf(o: OpenOrder): 'tp' | 'sl' | null {
-  const k = o.kind.toLowerCase();
-  if (k.includes('take profit')) return 'tp';
-  if (k.includes('stop')) return 'sl';
-  return null;
+  if (o.kind.startsWith('Take Profit')) return 'tp';
+  return o.kind.startsWith('Stop') ? 'sl' : null;
 }
 
 /**
- * The events in `next` that `seen` has not met. The first state of an account only learns what is there:
- * history is not an event. `prev` is the state before, for the position a fill without Open or Close
- * (Lighter's) acted on.
+ * The events in `next` that `seen` has not met. An account's first states come empty, its past fills a
+ * moment later, so history is told by its time and not by its place. `prev` is the state before, for the
+ * position a fill without Open or Close (Lighter's) acted on.
  */
-export function fillEvents(seen: Seen, prev: AccountState | undefined, next: AccountState, first = prev === undefined): FillEvent[] {
+export function fillEvents(seen: Seen, prev: AccountState | undefined, next: AccountState): FillEvent[] {
   for (const o of next.orders) {
-    const x = exitOf(o);
-    if (x) seen.exits.set(o.oid, x);
+    const kind = exitOf(o);
+    // Training names a stop by the price now: once the price is past its trigger it reads as a take
+    // profit. What it was first, at that trigger, is what it is.
+    if (kind && seen.exits.get(o.oid)?.trigger !== o.trigger) seen.exits.set(o.oid, { kind, trigger: o.trigger, reduceOnly: o.reduceOnly });
   }
-  if (seen.exits.size > 500) for (const k of [...seen.exits.keys()].slice(0, 250)) seen.exits.delete(k);
-  const fresh: Fill[] = [];
+  const out = new Map<string, FillEvent>();
   for (const f of next.fills) {
-    const k = fillKey(f);
-    if (seen.fills.has(k)) continue;
-    seen.fills.add(k);
-    if (!first) fresh.push(f);
+    if (f.time < seen.since || seen.told.has(f.tid)) continue;
+    seen.told.add(f.tid);
+    const closes = !!prev?.positions.some((p) => p.coin === f.coin && p.size < 0 === f.buy);
+    const e: FillEvent = { kind: kindOf(f, closes, seen.exits.get(f.oid)), coin: f.coin, buy: f.buy, size: f.size, price: f.price, pnl: f.pnl, oid: f.oid };
+    const key = eventKey(e);
+    const had = out.get(key);
+    out.set(key, had ? merge(had, e) : e);
   }
-  if (seen.fills.size > 5000) for (const k of [...seen.fills].slice(0, 2500)) seen.fills.delete(k);
-  const byOrder = new Map<string, Fill[]>();
-  for (const f of fresh) byOrder.set(`${f.oid}|${f.coin}`, [...(byOrder.get(`${f.oid}|${f.coin}`) ?? []), f]);
-  const out: FillEvent[] = [];
-  for (const group of byOrder.values()) {
-    const head = group[0]!;
-    const size = group.reduce((s, f) => s + f.size, 0);
-    const held = heldBy(prev, head);
-    out.push({
-      kind: kindOf(head, held, seen.exits.get(head.oid)),
-      coin: head.coin,
-      buy: head.buy,
-      size,
-      price: size > 0 ? group.reduce((s, f) => s + f.price * f.size, 0) / size : head.price,
-      pnl: group.reduce((s, f) => s + f.pnl, 0),
-      oid: head.oid,
-      keys: group.map(fillKey),
-    });
-  }
-  return out;
+  return [...out.values()];
 }
 
-/** The signed position a fill acted on. Held both ways (Bitget's hedge mode), a coin has a long and a short: the one this fill's side would close. */
-export function heldBy(prev: AccountState | undefined, f: Fill): number {
-  const of = (prev?.positions ?? []).filter((p) => p.coin === f.coin);
-  return (of.find((p) => f.buy === p.size < 0) ?? of[0])?.size ?? 0;
+/** One order's fills share it. The coin too: Training gives every liquidation the id 0. */
+export const eventKey = (e: FillEvent): string => `${e.coin}|${e.oid}`;
+
+/** Two parts of one order's fill as one: sizes and pnl added, the price averaged by size. */
+export function merge(a: FillEvent, b: FillEvent): FillEvent {
+  const size = a.size + b.size;
+  return { ...a, size, price: size > 0 ? (a.price * a.size + b.price * b.size) / size : a.price, pnl: a.pnl + b.pnl };
 }
 
-/** An entry, a take profit, a stop, another close, or a liquidation. `held` is the signed position before. */
-export function kindOf(f: Fill, held: number, exit?: 'tp' | 'sl'): FillKind {
-  const dir = f.dir.toLowerCase();
-  if (dir.includes('liquidat')) return 'liq';
-  const closing = dir.startsWith('close') ? true : dir.startsWith('open') ? false : held !== 0 && f.buy === held < 0;
-  if (!closing) return 'entry';
-  return exit ?? 'close';
+/**
+ * An entry, a take profit, a stop, another close, or a liquidation. `closes`: a position its side would
+ * close was held before it. That may be gone by the time the fill is read, so a fill that made or lost
+ * money, or whose order could only reduce, closes too.
+ */
+export function kindOf(f: Fill, closes: boolean, exit?: Exit): FillKind {
+  if (/liquidat/i.test(f.dir)) return 'liq';
+  const closing = f.dir.startsWith('Close') || (!f.dir.startsWith('Open') && (closes || f.pnl !== 0 || !!exit?.reduceOnly));
+  return closing ? (exit?.kind ?? 'close') : 'entry';
 }
 
 /** Settings of one kind: a sound, and whether Telegram and Discord are told. */
@@ -120,10 +115,10 @@ export const KIND_NAMES: Record<FillKind, string> = {
 };
 
 export const KIND_HINTS: Record<FillKind, string> = {
-  entry: 'A limit or market order that opens or adds to a position fills',
+  entry: 'An order opens a position or adds to it',
   tp: 'A take profit order fills',
   sl: 'A stop loss order fills',
-  close: 'A position is closed by hand, by an algo or by another order that is not a take profit or a stop',
+  close: 'Closed by hand, by an algo, or by an order that is not a take profit or a stop',
   liq: 'The exchange closes a position by force',
 };
 
@@ -164,10 +159,13 @@ export const heard = (p: NotifyPrefs, network: string): boolean => p.on && netwo
 
 const ICONS: Record<FillKind, string> = { entry: '🟢', tp: '🎯', sl: '🛑', close: '⚪', liq: '💥' };
 
-/** The message for Telegram and Discord: one plain line or two. `fmt` formats a price. */
-export function fillText(e: FillEvent, label: string, network: string, fmt: (n: number) => string): string {
-  const side = e.kind === 'entry' ? (e.buy ? 'Long' : 'Short') : e.buy ? 'Short' : 'Long';
-  const head = `${ICONS[e.kind]} ${KIND_NAMES[e.kind]}: ${e.coin} ${side}`;
-  const pnl = e.kind === 'entry' || !Number.isFinite(e.pnl) || e.pnl === 0 ? '' : ` · PnL ${e.pnl > 0 ? '+' : '−'}$${fmt(Math.abs(e.pnl))}`;
-  return `${head}\n${e.buy ? 'Bought' : 'Sold'} ${fmt(e.size)} @ ${fmt(e.price)}${pnl} · ${label}${network === 'testnet' ? ' (testnet)' : ''}`;
+/** A size as the exchange gave it: no float dust, no exponent. */
+const amount = (n: number) => n.toLocaleString('en-US', { maximumSignificantDigits: 10 });
+
+/** The message for Telegram and Discord, in two lines. */
+export function fillText(e: FillEvent, a: Pick<AccountRef, 'label' | 'venue' | 'network'>): string {
+  const long = e.buy === (e.kind === 'entry');
+  const pnl = e.kind === 'entry' || Math.abs(e.pnl) < 0.005 ? '' : ` · PnL ${e.pnl > 0 ? '+' : '−'}$${formatPrice(Math.abs(e.pnl), 2)}`;
+  const net = netName(a.venue, a.network);
+  return `${ICONS[e.kind]} ${KIND_NAMES[e.kind]}: ${e.coin} ${long ? 'Long' : 'Short'}\n${e.buy ? 'Bought' : 'Sold'} ${amount(e.size)} @ ${formatPrice(Number(e.price.toPrecision(6)))}${pnl} · ${a.label}${net && net !== a.label ? ` (${net})` : ''}`;
 }

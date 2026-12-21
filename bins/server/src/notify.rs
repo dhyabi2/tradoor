@@ -55,11 +55,11 @@ impl Notifier {
         self.send_to_owner_on(owner, Places::ALL, text).await;
     }
 
-    /// The same, to the kinds of place `on` names only.
-    pub async fn send_to_owner_on(&self, owner: &str, on: Places, text: impl Fn(i32) -> String) {
+    /// The same, to the kinds of place `on` names only; whether any was told.
+    pub async fn send_to_owner_on(&self, owner: &str, on: Places, text: impl Fn(i32) -> String) -> bool {
         if !self.spend(owner) {
             tracing::warn!(owner = short_owner(owner), "nothing told: this browser was sent too many messages of late");
-            return;
+            return false;
         }
         let mut told = false;
         if let Some(telegram) = self.telegram.as_ref().filter(|_| on.telegram) {
@@ -76,6 +76,7 @@ impl Notifier {
             // fires, nothing arrives, and no line says why.
             tracing::info!(owner = short_owner(owner), "nothing told: this browser has no place turned on to tell");
         }
+        told
     }
 
     /// Take one message from the owner's budget: false when it is spent.
@@ -161,8 +162,9 @@ mod tests {
     }
 }
 
-/// `POST /api/notify/me`: `{text}`, a message the page itself raises (the order
-/// system's liquidation protection), to the places this browser turned on. Only
+/// `POST /api/notify/me`: `{text, telegram?, discord?, push?}`, a message the
+/// page itself raises (the order system's liquidation protection, its fills), to
+/// the places this browser turned on, less any kind the page says false to. Only
 /// its own: the owner header names who is told. Plain text, 500 characters at
 /// most, inside the same budget as every other alert. The admin's alone, as the
 /// order system is for now.
@@ -176,11 +178,8 @@ pub async fn me(State(state): State<AppState>, headers: HeaderMap, Json(body): J
         return Err(ApiError::bad_request("text is the message to send"));
     }
     let Some(notify) = state.notify.clone() else { return Ok(Json(json!({ "sent": false }))) };
-    // A page may leave a kind of place out (`"telegram": false`); left unsaid, a place is told.
-    let on = Places { telegram: body["telegram"].as_bool().unwrap_or(true), discord: body["discord"].as_bool().unwrap_or(true), push: body["push"].as_bool().unwrap_or(true) };
-    let linked = notify.linked(&owner).await?;
-    if linked {
-        notify.send_to_owner_on(&owner, on, |_| text.clone()).await;
-    }
-    Ok(Json(json!({ "sent": linked })))
+    // Left unsaid, a kind of place is told.
+    let wants = |place: &str| body[place].as_bool().unwrap_or(true);
+    let on = Places { telegram: wants("telegram"), discord: wants("discord"), push: wants("push") };
+    Ok(Json(json!({ "sent": notify.send_to_owner_on(&owner, on, |_| text.clone()).await })))
 }

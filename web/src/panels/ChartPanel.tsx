@@ -992,6 +992,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   createEffect(on(paused, (p) => chart.created && send({ t: 'visible', id: sid, value: !p }), { defer: true }));
   onMount(() => {
     box.prepend(chart.gl, chart.text, chart.feed);
+    for (const c of [chart.gl, chart.text, chart.feed]) c.className = 'drawn';
     const rect = box.getBoundingClientRect();
     if (chart.created) {
       send({ t: 'visible', id: sid, value: !paused() });
@@ -1009,7 +1010,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       }
     }
     // Sized in the screen's own pixels: a chart in a split layout or at 125% scaling is drawn 1:1, not stretched soft.
-    const unwatch = watchPixels(chart.gl, (r) => send({ t: 'resize', id: sid, width: r.width, height: r.height, dpr: r.dpr }));
+    // The box, not the canvas in it, which is taller while a phone's sheet is dragged (styles.css).
+    const unwatch = watchPixels(box, (r) => send({ t: 'resize', id: sid, width: r.width, height: r.height, dpr: r.dpr }));
     /**
      * With Smooth zoom (Settings, General), a mouse wheel's notch is glided out over
      * a few frames: each takes a share of what is left, so it eases out and adds up

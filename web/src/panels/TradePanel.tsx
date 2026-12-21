@@ -17,7 +17,7 @@ import { VenueLogo } from '../trade/venue-logo';
 import { Icon } from '../lib/icons';
 import { setDraft, type DraftLine } from '../trade/chart-live';
 import { pickPrice, pricePick, setPricePick } from '../app/ui';
-import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { catalog } from '../lib/api';
 import { isTestnetMarket, symbolOf } from '../lib/markets';
@@ -28,7 +28,7 @@ import { ALGO_KINDS, AlgoForm, type AlgoKind } from '../trade/AlgoForm';
 import { Basket, Hedge } from '../trade/Basket';
 import { Scaler } from '../trade/Scaler';
 import { ConditionsEditor, useConditions } from '../trade/Conditions';
-import { askAddAccount, coinOfMarket, follow, leverage, order, placeOf, runAlgo, start, trade, unlock } from '../trade/client';
+import { accountPicked, askAddAccount, coinOfMarket, follow, leverage, order, pickedAccount, placeOf, runAlgo, start, trade, unlock } from '../trade/client';
 import { coins, pct, price, short, usd } from '../trade/format';
 import { fillEstimate } from '../trade/fill-estimate';
 import { countdown, fundingRate, nextFunding } from '../trade/funding-now';
@@ -53,9 +53,8 @@ export function useAccount(panelId: string, onlyTrading = false) {
   const key = `tradePanel:${panelId}`;
   const fixed = isTrainingPanel(panelId) ? PAPER_ID : null;
   // A workspace panel never trades training's account, even one that picked it before training kept to itself.
-  const stored = String((readJson(key) as { account?: string } | null)?.account ?? '');
-  const [chosen, setChosen] = createSignal<string>(fixed ?? (stored === PAPER_ID ? '' : stored));
-  const pick = (id: string) => fixed || (setChosen(id), writePref(key, JSON.stringify({ account: id })));
+  const [chosen, setChosen] = createSignal<string>(fixed ?? untrack(() => pickedAccount(panelId)));
+  const pick = (id: string) => fixed || (setChosen(id), writePref(key, JSON.stringify({ account: id })), accountPicked());
   const account = createMemo<AccountRef | undefined>(() => {
     const list = trade.accounts();
     if (fixed) return list.find((a) => a.id === fixed);

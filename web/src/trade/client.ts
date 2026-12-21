@@ -18,7 +18,7 @@ import { setTradeOn } from './present';
 import { settle } from './settle';
 import { cutShort, watchLeaving } from './algo-notice';
 import { noteFills } from './fill-notify';
-import { DEFAULT_GUARDS, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
+import { DEFAULT_GUARDS, PAPER_ID, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
 const COUNT_KEY = 'tradeAccounts';
@@ -49,6 +49,16 @@ let cut: AlgoState[] = [];
 /** Each ladder's book: its top levels, by place and coin. */
 export type Depth = { bids: [number, number][]; asks: [number, number][] };
 const [depths, setDepths] = createSignal<Partial<Record<Place, Record<string, Depth>>>>({});
+
+const [picks, setPicks] = createSignal(0);
+/** A panel picked another account: what counts by it reads the pick again. */
+export const accountPicked = (): void => void setPicks((n) => n + 1);
+/** The account picked in a Trade or Positions panel; '' for none. Training's own is no workspace panel's to pick. */
+export function pickedAccount(panelId: string): string {
+  picks();
+  const id = String((readJson(`tradePanel:${panelId}`) as { account?: string } | null)?.account ?? '');
+  return id === PAPER_ID ? '' : id;
+}
 
 function readGuards(): Guards {
   const g = readJson(GUARDS_KEY) as Partial<Guards> | null;

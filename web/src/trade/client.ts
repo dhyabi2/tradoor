@@ -22,6 +22,8 @@ import { DEFAULT_GUARDS, PAPER_ID, VENUE_INFO, type AccountRef, type AccountStat
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
 const COUNT_KEY = 'tradeAccounts';
+/** Read by components/AnnouncementPopup, which loads none of this. */
+const LIVE_KEY = 'tradeLiveAccounts';
 const GUARDS_KEY = 'tradeGuards';
 
 /** A venue on a network: `lighter:testnet`. */
@@ -114,6 +116,8 @@ export function start(): Worker {
         if (m.held) return;
         // Counted without Training's: it alone starts nothing on the next visit, and opens no trading menus.
         writePref(COUNT_KEY, String(m.accounts.filter((a) => a.venue !== 'paper').length));
+        // Real money alone (no testnet, demo or Training): the announcement popup leaves these readers be.
+        writePref(LIVE_KEY, String(m.accounts.filter((a) => a.venue !== 'paper' && a.network === 'mainnet').length));
         setTradeOn(m.accounts.some((a) => a.venue !== 'paper'));
         sendFollow();
         return;

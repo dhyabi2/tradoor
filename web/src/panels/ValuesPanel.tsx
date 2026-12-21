@@ -135,7 +135,8 @@ export function ValuesPanel(props: { panel: ValuesPanelState }) {
             <span class="spacer" />
             <Show when={day()}>{(t) => <span class="dim num" data-tip="Volume since 00:00 UTC">{tl('Vol')} {formatVolume(t().volume)}</span>}</Show>
           </div>
-          <Show when={day()}>
+          {/* A ratio's day has no high and low to range between. */}
+          <Show when={Number.isFinite(day()?.high) && day()}>
             {(t) => {
               const span = () => t().high - t().low;
               const at = () => (span() > 0 ? ((price()! - t().low) / span()) * 100 : 50);

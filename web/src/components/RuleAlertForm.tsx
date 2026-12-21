@@ -22,6 +22,7 @@ import { errorText } from '../lib/error-text';
 import { tl } from '../lib/i18n';
 import { checkRule, type RuleCheck } from '../lib/rule-check';
 import { FIELDS, lengthOf, moreSources, PAGE_ONLY_NOTE, pageOnly, rowFilled, sourceLabel, withLength, isChannel, isCompare, isDivergence, isMove, isRise, newRow, presets, readRuleText, RULE_OPS, studySources, writeRule, type Against, type RuleRow, type RuleSource } from '../lib/rule-text';
+import { isRatio } from '../lib/markets';
 import { allTimeframes, isTimeframe } from '../lib/timeframes';
 import { formatAlertTime } from '../lib/timezone';
 import { isSection, sectionName } from '../lib/watchlist';
@@ -51,11 +52,13 @@ export function watchlistChoices(): MarketChoice[] {
   const out: MarketChoice[] = [];
   lists.forEach((p, i) => {
     const name = lists.length > 1 ? `Watchlist ${i + 1}` : 'Watchlist';
-    const all = p.markets.filter((m) => !isSection(m));
+    // A ratio is listed, but an alert is weighed on one market's candles.
+    const listed = p.markets.filter((m) => !isRatio(m));
+    const all = listed.filter((m) => !isSection(m));
     if (all.length > 1) out.push({ value: p.id, label: `${name} (${all.length})`, markets: all });
     let section: { name: string; markets: string[] } | null = null;
     const flush = () => section && section.markets.length > 1 && out.push({ value: `${p.id}#${section.name}`, label: `${name} · ${section.name} (${section.markets.length})`, markets: section.markets });
-    for (const m of p.markets) {
+    for (const m of listed) {
       if (isSection(m)) {
         flush();
         section = { name: sectionName(m), markets: [] };

@@ -19,10 +19,10 @@ import { call } from '../engine/client';
 import { dayOf, lastOf, watchDay, type Day } from '../lib/day-feed';
 import { catalog, type Catalog } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
-import { formatPct, formatVolume, marketPrice, priceDecimals } from '../lib/format';
+import { formatPct, formatVolume, marketPrice, priceDecimals, roughDecimals } from '../lib/format';
 import { Icon } from '../lib/icons';
 import { ExchangeLogo, exchangeOfVenue, kindLabel } from '../lib/exchanges';
-import { parseMarket, symbolOf, venueLabel } from '../lib/markets';
+import { isRatio, parseMarket, ratioLegs, symbolOf, venueLabel } from '../lib/markets';
 import { blockOf, FLAG_COLORS, FLAGS, freshName, isSection, move, SECTION_NAME_MAX, sectionEnd, sectionName, sectionStops, visible } from '../lib/watchlist';
 import type { WatchlistPanelState } from '../workspace/model';
 import { doc, marketOf, patchPanel, setLinkMarket, setPanelMarket, targetChart, timeframeOf } from '../workspace/store';
@@ -155,7 +155,8 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   };
 
   const changePct = (r: Row | undefined): number | null => (r?.day ? ((r.last - r.day.open) / r.day.open) * 100 : null);
-  const digits = (market: string, last: number) => products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(last);
+  // A ratio's price is worked out: its own digits are a division's float tail.
+  const digits = (market: string, last: number) => (isRatio(market) ? roughDecimals(last) : products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(last));
 
   // ------------------------------------------------------------ editing the list
 
@@ -385,9 +386,9 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
               >
                 <Show when={flags()[item]}>{(c) => <span class="flag" style={{ background: FLAG_COLORS[c()] }} />}</Show>
                 <span class="sym">
-                  <ExchangeLogo exchange={exchangeOfVenue(parseMarket(item)?.venue ?? 'binance')} size={13} />
+                  <ExchangeLogo exchange={exchangeOfVenue(parseMarket(ratioLegs(item)?.[0] ?? item)?.venue ?? 'binance')} size={13} />
                   <span class="name">{symbolOf(item)}</span>
-                  <span class="kind">{kindLabel(item)}</span>
+                  <span class="kind">{isRatio(item) ? 'RATIO' : kindLabel(item)}</span>
                 </span>
                 <span class="num r muted last" classList={{ stale: rows[item]?.stale, up: rows[item]?.move === 1, down: rows[item]?.move === -1 }}>
                   {rows[item] ? marketPrice(item, rows[item]!.last, digits(item, rows[item]!.last)) : '—'}

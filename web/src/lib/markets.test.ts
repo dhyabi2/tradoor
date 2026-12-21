@@ -8,7 +8,7 @@ Deno.test('a ratio is two whole markets, venues and all', () => {
   assertEquals(ratioLegs(xpl), ['bybit-perp:XPLUSDT', 'binance-spot:BTCUSDT']);
   assertEquals(symbolOf(xpl), 'XPLUSDT/BTCUSDT');
   assertEquals(venueLabel(xpl), 'Bybit Perp / Binance');
-  assert(isRatio(xpl) && isChartMarket(xpl) && !isMarket(xpl), 'a chart can show it; a watchlist row or an alert cannot');
+  assert(isRatio(xpl) && isChartMarket(xpl) && !isMarket(xpl), 'a chart or a watchlist row can show it; an alert cannot');
 
   assertEquals(ratioLegs('binance-perp:BTCUSDT'), null, 'one market is not a ratio');
   assertEquals(ratioLegs('binance-perp:BTCUSDT/binance-perp:BTCUSDT'), null, 'nor is a market over itself');

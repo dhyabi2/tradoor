@@ -6,7 +6,7 @@
  * Every operation here mutates a draft; the store clones, applies and
  * reconciles, so the tree functions stay plain and testable.
  */
-import { DEFAULT_MARKET, isChartMarket, isMarket, VENUES, type Venue } from '../lib/markets';
+import { DEFAULT_MARKET, isChartMarket, VENUES, type Venue } from '../lib/markets';
 import { readStyles, type StudyStyles } from '../lib/study-style';
 import { parseView } from '../lib/chart-view';
 import { FLAGS, isSection, SECTION_NAME_MAX, sectionName } from '../lib/watchlist';
@@ -546,7 +546,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     }
     if (typeof raw.tpoEdits === 'string' && raw.tpoEdits.length <= 4_000 && /^[0-9es=m;,-]*$/.test(raw.tpoEdits)) p.tpoEdits = raw.tpoEdits;
   } else if (p.type === 'watchlist') {
-    if (Array.isArray(raw.markets)) p.markets = [...new Set(raw.markets.filter((m: unknown) => isMarket(m) || isSectionItem(m)))].slice(0, 200);
+    if (Array.isArray(raw.markets)) p.markets = [...new Set(raw.markets.filter((m: unknown) => isChartMarket(m) || isSectionItem(m)))].slice(0, 200);
     const names = new Set(p.markets.filter(isSection).map(sectionName));
     if (Array.isArray(raw.collapsed)) p.collapsed = raw.collapsed.filter((n: unknown): n is string => typeof n === 'string' && names.has(n));
     if (isObj(raw.flags)) {

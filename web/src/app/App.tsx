@@ -526,7 +526,7 @@ function Overlays() {
                 initial={o.initial}
                 title={o.title ?? (panel?.type === 'watchlist' ? tl('Add to watchlist') : tl('Symbol'))}
                 current={panel && panel.type !== 'watchlist' ? marketOf(panel) : undefined}
-                ratios={panel?.type !== 'watchlist' && !o.exchange}
+                ratios={!o.exchange}
                 exchange={o.exchange}
                 perp={o.perp}
                 timeframe={panel && panel.type !== 'watchlist' ? timeframeOf(panel) : undefined}

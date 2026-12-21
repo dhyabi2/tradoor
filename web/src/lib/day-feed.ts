@@ -5,18 +5,12 @@
  */
 import { createStore, unwrap } from 'solid-js/store';
 import { StreamHub, type StreamListener } from '../engine/streams';
+import type { Day } from './day';
 import { parseMarket, ratioLegs } from './markets';
 import { nativeOf } from './native';
 import { readPref, writePref } from './prefs';
 
-export interface Day {
-  openTime: number;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-}
+export type { Day };
 
 /** Tickers are few and slow, so the page keeps its own sockets off the engine thread. */
 const hub = new StreamHub();
@@ -81,7 +75,7 @@ export function watchDay(market: string, onDay: (day: Day) => void, trades = fal
     let live = true;
     void import('./day-ratio').then((m) => {
       if (live) off = m.watchRatio(market, legs, onDay, trades);
-    });
+    }, () => {});
     return () => {
       live = false;
       off();

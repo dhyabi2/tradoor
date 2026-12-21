@@ -100,3 +100,12 @@ Deno.test("a Flow panel's sort is kept, and only a column it has", () => {
   assertEquals(sort({ by: 'price', dir: 1 }), undefined);
   assertEquals(sort({ by: 'h1', dir: 2 }), undefined);
 });
+
+Deno.test('a ratio in a watchlist is there after a reload', () => {
+  const doc = defaultWorkspace();
+  const id = idOf(doc, 'watchlist');
+  const markets = ['binance-perp:BTCUSDT', '#Ratios', 'binance-perp:BTCUSDT/binance-spot:EURUSDT'];
+  Object.assign(doc.panels[id]!, { markets: [...markets, 'nowhere'] });
+  const list = validate(JSON.parse(JSON.stringify(doc)))!.panels[id]!;
+  assertEquals(list.type === 'watchlist' && list.markets, markets);
+});

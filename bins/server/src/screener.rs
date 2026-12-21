@@ -172,10 +172,14 @@ impl Market {
         self.half_price[j] = self.last as f32;
     }
 
-    /// The price and open interest `minutes` ago, or a minute either side of it.
+    /// The price and open interest `minutes` ago, or the nearest minute recorded around it:
+    /// a read now and then skips a minute, and the hour-old slot of the ring is the one the minute
+    /// just past it overwrites, so for the hour the search goes forward, up to three minutes.
     fn ago(&self, now: i64, minutes: u32) -> (Option<f64>, Option<f64>) {
         let at = (now / MINUTE_MS) as u32 - minutes;
-        for m in [at, at - 1, at + 1] {
+        let tries: &[i64] = if minutes >= 30 { &[0, 1, 2, 3] } else { &[0, 1, -1] };
+        for d in tries {
+            let m = (i64::from(at) + d) as u32;
             let i = m as usize % MINUTES;
             if self.minute_at[i] == m && self.minute_price[i].is_finite() {
                 let oi = self.minute_oi[i];
@@ -822,6 +826,20 @@ mod tests {
         m.read(&stat("X", 101.0, 1.0), T);
         assert_eq!(row("k", &m, T, None).change_5m, None, "nothing near five minutes ago");
         assert_eq!(row("k", &m, T, None).change_1h, None, "and nothing an hour ago yet");
+    }
+
+    #[test]
+    fn the_hour_survives_a_few_skipped_minutes() {
+        for gap in 0..=3 {
+            let mut m = Market::new();
+            m.read(&stat("X", 100.0, 1.0), T - (60 - gap) * MINUTE_MS);
+            m.read(&stat("X", 110.0, 1.0), T);
+            assert!((row("k", &m, T, None).change_1h.unwrap() - 10.0).abs() < 1e-9, "{gap} minutes skipped");
+        }
+        let mut m = Market::new();
+        m.read(&stat("X", 100.0, 1.0), T - 56 * MINUTE_MS);
+        m.read(&stat("X", 110.0, 1.0), T);
+        assert_eq!(row("k", &m, T, None).change_1h, None, "four skipped is too far");
     }
 
     #[test]

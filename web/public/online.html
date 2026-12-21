@@ -142,11 +142,12 @@
   .tc-range label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; margin-left: 6px; }
   .tc-range input[type=date] { font: inherit; font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--border); padding: 2px 6px; color-scheme: dark; }
   .tc-span { color: var(--dim); font-size: 11px; margin-left: 6px; }
-  .tc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tc-split { display: grid; grid-template-columns: 1fr; gap: 12px; }
   .tc-side { padding: 12px 14px; border: 1px solid var(--border); background: var(--bg); }
   .tc-side.real { border-color: color-mix(in oklab, var(--bull) 30%, var(--border)); }
   .tc-side h3 { margin: 0 0 12px; font-size: 11px; font-weight: 400; }
-  .tc-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+  .tc-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 24px; }
+  @media (max-width: 640px) { .tc-stats { grid-template-columns: 1fr 1fr; } }
   .tc-stats span { display: block; color: var(--muted); font-size: 11px; }
   .tc-stats b { display: block; margin-top: 2px; font-size: 22px; line-height: 1.2; font-weight: 700; font-variant-numeric: tabular-nums; }
   .tc-side.real .tc-stats b { color: var(--bull); }
@@ -271,7 +272,7 @@
         <input id="an-title" maxlength="80" placeholder="Title, 80 characters at most" required autocomplete="off">
         <textarea id="an-body" maxlength="400" rows="3" placeholder="Text, optional: 400 characters at most"></textarea>
         <div class="bar">
-          <select id="an-place" aria-label="Where"><option value="bar">Bar atop the app</option><option value="centre">Banner in the centre</option></select>
+          <select id="an-place" aria-label="Where"><option value="bar">Bar atop the app</option><option value="centre">Banner in the centre</option><option value="popup">Popup, bottom centre (owl + Bitget)</option></select>
           <input id="an-image" placeholder="Picture for the banner: /announce/….webp or https://, optional" autocomplete="off" spellcheck="false">
           <select id="an-days" aria-label="How long"><option value="0">Until taken down</option><option value="1">1 day</option><option value="3">3 days</option><option value="7">1 week</option><option value="14">2 weeks</option><option value="30">1 month</option><option value="92">3 months</option></select>
         </div>
@@ -282,7 +283,7 @@
           <button type="submit" class="go">Publish</button>
         </div>
       </form>
-      <p class="note" id="an-note">A bar shows atop tradoor until a reader closes it. A banner shows in the centre: once to a signed-in reader, and on every visit to one signed out, until it ends or is taken down. A new one shows again to all.</p>
+      <p class="note" id="an-note">A bar shows atop tradoor until a reader closes it. A banner shows in the centre: once to a signed-in reader, and on every visit to one signed out, until it ends or is taken down. A popup shows at the bottom a minute after the page opens, with the owl and Bitget linked by signals; a reader who closes it three times is not shown it again. Its button opens the link if there is one, else Settings → Trading. A new one shows again to all.</p>
     </div>
     </div>
     <div class="tab" id="tab-scripts" hidden>

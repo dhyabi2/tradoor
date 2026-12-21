@@ -5,9 +5,11 @@ import { Icon } from '../lib/icons';
 import { tl } from '../lib/i18n';
 
 const AnnouncementBanner = lazy(() => import('./AnnouncementBanner'));
+const AnnouncementPopup = lazy(() => import('./AnnouncementPopup'));
 
 export function AnnouncementBar() {
   return (
+    <Show when={announcement()?.place !== 'popup'} fallback={<AnnouncementPopup />}>
     <Show when={announcement()?.place !== 'centre'} fallback={<AnnouncementBanner />}>
     <Show when={announcement()} keyed>
       {(a) => (
@@ -32,6 +34,7 @@ export function AnnouncementBar() {
           </button>
         </div>
       )}
+    </Show>
     </Show>
     </Show>
   );

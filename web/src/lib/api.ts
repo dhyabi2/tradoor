@@ -669,8 +669,8 @@ export interface Announcement {
   body: string;
   link: string | null;
   tone: 'info' | 'warn';
-  /** A strip atop the app, or a banner in the middle; absent from a server before banners. */
-  place?: 'bar' | 'centre';
+  /** A strip atop the app, a banner in the middle, or a popup at the bottom centre; absent from a server before banners. */
+  place?: 'bar' | 'centre' | 'popup';
   /** A banner's picture: an https address or one of the site's files. */
   image?: string | null;
 }

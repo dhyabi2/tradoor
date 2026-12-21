@@ -6,8 +6,10 @@
 //! It is text, an optional link and an optional picture, nothing else: the page
 //! writes it as text, a link is an https address alone, and a picture an https
 //! address or one of the site's own files (`/announce/…`). A `bar` is a strip
-//! atop the app; a `centre` banner, a new feature shown off. Either may end by
-//! itself, a week or a month on.
+//! atop the app; a `centre` banner, a new feature shown off; a `popup`, a small
+//! card at the bottom centre with tradoor's owl and Bitget's mark linked by
+//! signals, shown a minute after the page opens and not again once a reader has
+//! closed it three times. Any may end by itself, a week or a month on.
 use std::sync::{Arc, RwLock};
 
 use axum::extract::State;
@@ -37,7 +39,7 @@ pub struct Announcement {
     pub link: Option<String>,
     /// `info` or `warn`.
     pub tone: String,
-    /// `bar`, atop the app, or `centre`, a banner in the middle.
+    /// `bar`, atop the app, `centre`, a banner in the middle, or `popup`, a card at the bottom centre.
     pub place: String,
     /// A picture in a banner.
     pub image: Option<String>,
@@ -130,9 +132,10 @@ fn checked(d: &Draft) -> Result<Checked, String> {
     let place = match d.place.as_deref() {
         None | Some("bar") => "bar",
         Some("centre") => "centre",
-        Some(_) => return Err("it goes in the bar or the centre".into()),
+        Some("popup") => "popup",
+        Some(_) => return Err("it goes in the bar, the centre or a popup".into()),
     };
-    if image.is_some() && place == "bar" {
+    if image.is_some() && place != "centre" {
         return Err("a picture goes in a banner in the centre".into());
     }
     let days = match d.days {
@@ -239,6 +242,8 @@ mod tests {
         assert!(banner(None, Some(93)).is_err(), "a quarter at most");
         assert!(checked(&Draft { image: Some("/a.png".into()), ..draft("t", "", None, None) }).is_err(), "a picture in the bar");
         assert!(checked(&Draft { place: Some("side".into()), ..draft("t", "", None, None) }).is_err());
+        assert_eq!(checked(&Draft { place: Some("popup".into()), days: Some(7), ..draft("Trade live on Bitget", "", None, None) }).unwrap().place, "popup");
+        assert!(checked(&Draft { place: Some("popup".into()), image: Some("/a.png".into()), ..draft("t", "", None, None) }).is_err(), "a popup has its own pictures");
     }
 
     #[test]

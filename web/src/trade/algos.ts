@@ -387,8 +387,10 @@ class Twap extends Algo {
         }
         if (s.bounds.action === 'abort') return this.finish('stopped', 'The price left its bounds');
         if (s.bounds.action === 'close') {
-          await c.flatten(s.coin, this.guards);
-          return this.finish('stopped', 'The price left its bounds: the position was closed');
+          // Held both ways (hedge mode): the side it trades alone.
+          const both = c.state.positions.filter((p) => p.coin === s.coin && p.size !== 0).length > 1;
+          const no = await c.flatten(s.coin, this.guards, both ? s.buy !== s.reduceOnly : undefined);
+          return no ? this.finish('failed', `The price left its bounds, but the position was not closed: ${no}`) : this.finish('stopped', 'The price left its bounds: the position was closed');
         }
         // finish: what is left, all at once.
         await this.slice(left, 'market');

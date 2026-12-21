@@ -898,7 +898,7 @@ const MAX_SYNC: usize = 2_000;
 /// are the reader's, and left as they are.
 pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
-    // The order system is the admin's alone for now; trades synced before stay deletable (`delete_synced`).
+    // For the order system's accounts (`may_trade`); trades synced before stay deletable (`delete_synced`).
     if !crate::presence::may_trade(&state, &headers, None).await {
         return Err(ApiError::forbidden("sign in to use the order system"));
     }

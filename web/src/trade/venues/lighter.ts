@@ -604,12 +604,17 @@ export class LighterConn implements Conn {
   async cancel(orders: { coin: string; oid: number }[]): Promise<string | null> {
     const list = orders.flatMap((o) => (this.market(o.coin) ? [{ market: this.market(o.coin)!.id, index: o.oid }] : []));
     if (!list.length) return null;
-    return this.send(list.length === 1 ? `Cancel ${orders[0]!.coin} order` : `Cancel ${list.length} orders`, async (sign) => {
-      const out = [];
-      // Fifty to a batch, as many batches as it takes.
-      for (const c of list.slice(0, 50)) out.push(await sign({ op: 'cancel', market: c.market, index: c.index }));
-      return out;
-    });
+    let first: string | null = null;
+    // Fifty to a batch, as many batches as it takes: one refused stops none of the others.
+    for (let i = 0; i < list.length; i += 50) {
+      const no = await this.send(list.length === 1 ? `Cancel ${orders[0]!.coin} order` : `Cancel ${list.length} orders`, async (sign) => {
+        const out = [];
+        for (const c of list.slice(i, i + 50)) out.push(await sign({ op: 'cancel', market: c.market, index: c.index }));
+        return out;
+      });
+      first ??= no;
+    }
+    return first;
   }
 
   async move(o: OpenOrder, price: number): Promise<string | null> {

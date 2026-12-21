@@ -422,3 +422,37 @@ test('held both ways, closing one side leaves the other and its TP / SL', async 
   await c.flatten('BTC', g);
   assertEquals(sent.length, 3);
 });
+
+const twoExits = (c: any) => c.onMessage(push('strategy-order', [
+  { symbol: 'BTCUSDT', orderId: '970', posSide: 'long', status: 'live', tpslMode: 'full', takeProfit: '47000', stopLoss: '44000' },
+  { symbol: 'BTCUSDT', orderId: '971', posSide: 'short', status: 'live', tpslMode: 'full', takeProfit: '43000', stopLoss: '46000' },
+]));
+
+test('several cancelled at once: one refused stops none of the others, nor a stop from being placed again', async () => {
+  const { c, sent, rest } = conn();
+  bothWays(c);
+  twoExits(c);
+  c.onMessage(push('order', [{ symbol: 'BTCUSDT', orderId: '980', side: 'buy', posSide: 'long', orderType: 'limit', price: '40000', qty: '0.01', orderStatus: 'live' }]));
+  const real = c.rest;
+  c.rest = async (method: string, path: string, params: any) => (await real(method, path, params), path.endsWith('cancel-strategy-order') && params.orderId === '970' ? { error: 'refused', data: null } : { error: null, data: { list: [] } });
+  const oids = c.state.orders.filter((o: any) => o.trigger === null || /Take Profit/.test(o.kind)).map((o: any) => ({ coin: 'BTC', oid: o.oid }));
+  assertEquals(oids.length, 3);
+  assertEquals(await c.cancel(oids), 'refused');
+  assertEquals(sent.map((m) => m.topic), ['cancel-order']);
+  const again = rest.filter((r) => r.path.endsWith('place-strategy-order'));
+  assertEquals(again.map((r) => [r.params.posSide, r.params.stopLoss]), [['short', '46000.0']]);
+});
+
+test('a TP changed, or moved, and the SL then removed: the TP is placed again at its new price', async () => {
+  for (const change of [(c: any) => c.exits('BTC', 48_000, null), (c: any) => c.move(c.state.orders.find((o: any) => /Take Profit/.test(o.kind)), 48_000)]) {
+    const { c, rest } = conn();
+    c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.01', avgPrice: '45000', markPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+    c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '972', posSide: 'long', status: 'live', tpslMode: 'full', takeProfit: '47000', stopLoss: '44000' }]));
+    // The exchange's own word of the change comes later.
+    c.snapshot = async () => {};
+    const sl = c.state.orders.find((o: any) => /Stop/.test(o.kind)).oid;
+    await change(c);
+    await c.cancel([{ coin: 'BTC', oid: sl }]);
+    assertEquals(rest.filter((r) => r.method === 'POST').at(-1)!.params.takeProfit, '48000.0');
+  }
+});

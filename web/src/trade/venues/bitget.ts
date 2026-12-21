@@ -973,10 +973,14 @@ export class BitgetConn implements Conn {
     for (const orderId of exits) {
       const kept = ['tp', 'sl'].map((leg) => `${orderId}:${leg}`).filter((k) => this.exitsOpen.has(k) && !legs.includes(k)).map((k) => this.exitsOpen.get(k)!);
       const no = (await this.rested(`Cancel ${orders[0]!.coin} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId })).error;
-      first ??= no;
-      if (!no && kept.length) first ??= await this.placeAgain(kept[0]!);
+      // One refused stops none of the others: `first` is only what is said.
+      const lost = !no && kept.length ? await this.placeAgain(kept[0]!) : null;
+      first ??= no ?? lost;
     }
-    if (ids.length) first ??= await this.cancelIds(ids.map((orderId) => ({ orderId })), ids.length === 1 ? `Cancel ${orders[0]!.coin} order` : `Cancel ${ids.length} orders`);
+    if (ids.length) {
+      const no = await this.cancelIds(ids.map((orderId) => ({ orderId })), ids.length === 1 ? `Cancel ${orders[0]!.coin} order` : `Cancel ${ids.length} orders`);
+      first ??= no;
+    }
     if (exits.length) void this.snapshot(false);
     return first;
   }
@@ -1001,11 +1005,24 @@ export class BitgetConn implements Conn {
     return r.error ? `The ${tp ? 'take profit' : 'stop loss'} at ${o.trigger} went with it and could not be placed again: set it again. ${r.error}` : null;
   }
 
-  /** Cancels twenty to a batch, as many batches as it takes. */
+  /** A TP / SL order's new triggers, known here at once: a leg placed again before Bitget's own word of them would go at the old. */
+  private retrigger(id: string, at: { tp?: number | null; sl?: number | null }) {
+    for (const leg of ['tp', 'sl'] as const) {
+      const o = this.exitsOpen.get(`${id}:${leg}`);
+      const trigger = at[leg];
+      if (o && trigger) this.exitsOpen.set(`${id}:${leg}`, { ...o, trigger, triggerCondition: `at ${trigger}` });
+    }
+    this.listOrders();
+  }
+
+  /** Cancels twenty to a batch, as many batches as it takes: one refused stops none of the others. */
   private async cancelIds(list: ({ orderId: string } | { clientOid: string })[], what: string, quiet = false): Promise<string | null> {
     if (list.length === 1) return this.run(what, 'cancel-order', list, false, quiet);
     let first: string | null = null;
-    for (let i = 0; i < list.length; i += 20) first ??= await this.run(what, 'batch-cancel', list.slice(i, i + 20), false, quiet);
+    for (let i = 0; i < list.length; i += 20) {
+      const no = await this.run(what, 'batch-cancel', list.slice(i, i + 20), false, quiet);
+      first ??= no;
+    }
     return first;
   }
 
@@ -1016,6 +1033,7 @@ export class BitgetConn implements Conn {
     if (this.isExit(o.oid)) {
       const [id, leg] = orderId.split(':');
       const r = await this.rested(`Move ${o.coin} ${leg === 'tp' ? 'TP' : 'SL'} to ${price}`, '/api/v3/trade/modify-strategy-order', { category: CATEGORY, orderId: id, qty: this.qty(m, o.size), [leg === 'tp' ? 'takeProfit' : 'stopLoss']: this.px(m, price) });
+      if (!r.error) this.retrigger(id!, { [leg!]: price });
       void this.snapshot(false);
       return r.error;
     }
@@ -1073,6 +1091,7 @@ export class BitgetConn implements Conn {
       r = there
         ? await this.rested(words, '/api/v3/trade/modify-strategy-order', { category: CATEGORY, orderId: there[0].split(':')[0], qty: this.qty(m, Math.abs(p.size)), ...prices })
         : await this.rested(words, '/api/v3/trade/place-strategy-order', { ...base, ...legs(tp !== null, sl !== null), type: 'tpsl', tpslMode: 'full', clientOid: clientOid(), ...prices });
+      if (there && !r.error) this.retrigger(there[0].split(':')[0]!, { tp, sl });
     }
     void this.snapshot(false);
     return r.error;

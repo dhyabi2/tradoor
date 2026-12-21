@@ -166,8 +166,8 @@ mod tests {
 /// page itself raises (the order system's liquidation protection, its fills), to
 /// the places this browser turned on, less any kind the page says false to. Only
 /// its own: the owner header names who is told. Plain text, 500 characters at
-/// most, inside the same budget as every other alert. The admin's alone, as the
-/// order system is for now.
+/// most, inside the same budget as every other alert. For the order system's
+/// accounts (`may_trade`).
 pub async fn me(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     if !crate::presence::may_trade(&state, &headers, None).await {

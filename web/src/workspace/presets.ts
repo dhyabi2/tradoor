@@ -18,11 +18,8 @@ export interface LayoutPreset {
   name: string;
   /** What it is, for the menu. */
   note: string;
-  /** The order system's: listed only where it is open. */
-  trading?: boolean;
   build(): Pick<WorkspaceDoc, 'root' | 'panels' | 'links' | 'sync'>;
 }
-
 
 const split = (dir: 'row' | 'column', sizes: number[], children: LayoutNode[]): LayoutNode => ({ kind: 'split', id: uid('split'), dir, sizes, children });
 const links = (green: LinkState): Record<LinkColor, LinkState> => Object.fromEntries(LINK_COLORS.map((c) => [c, c === 'green' ? green : { market: DEFAULT_MARKET, timeframe: '1h' }])) as Record<LinkColor, LinkState>;
@@ -123,7 +120,6 @@ export const LAYOUTS: readonly LayoutPreset[] = [
     id: 'trading',
     name: 'Trading',
     note: 'A five-minute chart over your positions, the order ticket beside it, with the watchlist, tape and liquidations under the ticket',
-    trading: true,
     build: () => {
       // All on the green link: a ticker picked anywhere is the one charted and traded.
       const green = { market: DEFAULT_MARKET, timeframe: '5m' };
@@ -150,7 +146,6 @@ export const LAYOUTS: readonly LayoutPreset[] = [
     id: 'trading-advanced',
     name: 'Trading advanced',
     note: 'A five-minute chart beside a fifteen-minute footprint, over your positions; the DOM to click orders on, and the order ticket over the tape',
-    trading: true,
     build: () => ({ ...tradingAdvanced(), links: links({ market: DEFAULT_MARKET, timeframe: '5m' }), sync: { symbol: true, interval: false, crosshair: false, time: false } }),
   },
 ];

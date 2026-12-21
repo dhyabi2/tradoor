@@ -109,9 +109,9 @@ export function start(): Worker {
       case 'accounts':
         setAccounts(m.accounts);
         setUnanswered(m.held === 'unanswered');
+        setReady(!m.held);
         // Not known yet is not none: the count kept for the next visit stays as it was.
         if (m.held) return;
-        setReady(true);
         // Counted without Training's: it alone starts nothing on the next visit, and opens no trading menus.
         writePref(COUNT_KEY, String(m.accounts.filter((a) => a.venue !== 'paper').length));
         setTradeOn(m.accounts.some((a) => a.venue !== 'paper'));
@@ -275,8 +275,10 @@ export const move = (account: string, o: OpenOrder, price: number) => err(ask((i
 export const leverage = (account: string, coin: string, lev: number, cross: boolean) => err(ask((id) => ({ t: 'leverage', id, account, coin, leverage: lev, cross })));
 export const exits = (account: string, coin: string, tp: number | null, sl: number | null, share = 1) => err(ask((id) => ({ t: 'exits', id, account, coin, tp, sl, share })));
 export const addMargin = (account: string, coin: string, usd: number) => err(ask((id) => ({ t: 'margin', id, account, coin, usd })));
-/** One account's coin, one account, or with `account` null the kill switch: every account. */
-/** `long`: the side to close where a coin is held both ways (hedge mode); without it, both. */
+/**
+ * One account's coin, one account, or with `account` null the kill switch: every account.
+ * `long`: the side to close where a coin is held both ways (hedge mode); without it, both.
+ */
 export const flatten = (account: string | null, coin: string | null, long?: boolean) => err(ask((id) => ({ t: 'flatten', id, account, coin, long, guards: guards() })));
 /** Starts an algorithm; the reason it may not, or null. */
 export const runAlgo = (spec: AlgoSpec) => err(ask((id) => ({ t: 'algo', id, spec, guards: guards() })));

@@ -13,7 +13,6 @@ import { api, errorText } from '../lib/api';
 import { Icon } from '../lib/icons';
 import { session } from '../lib/owner';
 import { formatDateTime } from '../lib/timezone';
-import { tradingOpen } from '../trade/present';
 import { toast } from '../lib/toasts';
 import { validate, type WorkspaceDoc } from '../workspace/model';
 import { applyLayout, keepWatchlists, LAYOUTS, watchlists } from '../workspace/presets';
@@ -115,7 +114,7 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
   return (
     <div class="layouts" classList={{ menu: !props.inSettings, 'layouts-menu': !props.inSettings }} onPointerDown={(e) => e.stopPropagation()}>
       <div class="cap">{tl('Recommended')}</div>
-      <For each={LAYOUTS.filter((l) => !l.trading || tradingOpen())}>
+      <For each={LAYOUTS}>
         {(l) => (
           <button class="lo-row" onClick={() => pick(l.id)}>
             <span class="lo-name">{l.name}</span>

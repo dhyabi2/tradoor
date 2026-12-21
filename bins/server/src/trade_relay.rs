@@ -245,7 +245,13 @@ pub async fn carry(State(state): State<AppState>, Path(name): Path<String>, head
             return Ok(crate::limits::too_many("orders and account reads"));
         }
     }
-    let resp = if signed { req.send().await.map_err(|_| ApiError(StatusCode::BAD_GATEWAY, format!("{} could not be reached", x.name)))? } else { req.send_limited_within(Duration::from_secs(1)).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, if e.is_held() { e.to_string() } else { format!("{} could not be reached", x.name) }))? };
+    let unreached = || format!("{} could not be reached", x.name);
+    let resp = if signed {
+        req.send().await.map_err(|_| unreached())
+    } else {
+        req.send_limited_within(Duration::from_secs(1)).await.map_err(|e| if e.is_held() { e.to_string() } else { unreached() })
+    }
+    .map_err(|why| ApiError(StatusCode::BAD_GATEWAY, why))?;
     let status = resp.status();
     let bytes = resp.bytes().await.map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "the exchange's answer was cut off".into()))?;
     Ok(Response::builder()

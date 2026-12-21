@@ -17,6 +17,7 @@ import { waitingExits } from '../trade/waiting-exits';
 import { fundingWhileOpen, realizedOf } from '../trade/realized';
 import { coins, pct, price, usd } from '../trade/format';
 import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { Opening } from '../trade/Opening';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
@@ -230,7 +231,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
           </Show>
         </Show>
       </div>
-      <Show when={trade.ready() || (training && trade.accounts().length > 0)} fallback={<p class="empty">{trade.unanswered() ? tl("tradoor's server is not answering. Your accounts open here as soon as it does. Orders and positions stay on the exchange; algos and the liquidation guard wait until then.") : tl('Opening the accounts…')}</p>}>
+      <Show when={trade.ready() || (training && trade.accounts().length > 0)} fallback={<Opening />}>
         <Show when={trade.accounts().length} fallback={<p class="empty">{tl('Add an account in a Trade panel (its Accounts button) to see its positions here.')}</p>}>
           <div class="om-table">
             <Show when={tab() === 'positions'}>
@@ -395,7 +396,8 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
   const exitOrders = () => {
     const all = trade.states()[a().id]?.orders ?? [];
     const waiting = waitingExits(all, p().coin);
-    return all.filter((o) => o.coin === p().coin && isExit(o) && !waiting.has(String(o.oid)));
+    // Its own side's: held both ways (hedge mode), the other side's TP / SL are on the same coin.
+    return all.filter((o) => o.coin === p().coin && o.buy === p().size < 0 && isExit(o) && !waiting.has(String(o.oid)));
   };
   /** A closing order for less than the position: one of several take profits or stops. */
   const partial = (o: OpenOrder) => !o.positionTpsl && o.size < Math.abs(p().size) * 0.999;

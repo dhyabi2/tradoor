@@ -244,7 +244,8 @@ test("an algo's orders: placed each by its own text, moved and cancelled by the 
   const { c, sent } = conn();
   const kid = (id: string, price: number, reduceOnly = false) => ({ id, coin: 'BTC', buy: true, size: 0.002, price, tif: 'Alo' as const, reduceOnly });
   await c.childPlace([kid('t-a', 44_000), kid('t-b', 43_900, true)], 'Scale');
-  assertEquals(sent.map((m) => m.payload.req_param), [
+  // Sent all at once: they leave in either order.
+  assertEquals(sent.map((m) => m.payload.req_param).sort((x, y) => x.text.localeCompare(y.text)), [
     { contract: 'BTC_USDT', size: 20, price: '44000.0', tif: 'poc', text: 't-a' },
     { contract: 'BTC_USDT', size: 20, price: '43900.0', tif: 'poc', text: 't-b', reduce_only: true },
   ]);
@@ -275,4 +276,13 @@ test('watching only: nothing is sent', async () => {
   c.ref = { ...REF, mode: 'watch' };
   assert(/Watching only/.test(await c.place(order({}))));
   assertEquals([sent, rest], [[], []]);
+});
+
+test('several cancelled at once: one refused stops none of the others', async () => {
+  const { c, sent } = conn();
+  c.onMessage(update('futures.orders', [ORDER, { ...ORDER, id: 4_872_461, id_string: '4872461' }]));
+  const real = c.request.bind(c);
+  c.request = async (...a: any[]) => (await real(...a), a[1].order_id === '4872460' ? 'refused' : null);
+  assertEquals(await c.cancel(c.state.orders.map((o: OpenOrder) => ({ coin: 'BTC', oid: o.oid }))), 'refused');
+  assertEquals(sent.length, 2);
 });

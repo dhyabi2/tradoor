@@ -24,7 +24,6 @@ import { liquidationShape, PER_SECOND, SOUND_IDS, SOUND_MIN_USD, tradeShape, typ
 import { setSoundPrefs, soundPrefs } from '../lib/sound-prefs';
 import { playSound, SOUND_NAMES } from '../lib/sounds';
 import { pointerDrag } from '../lib/drag';
-import { tradingOpen } from '../trade/present';
 
 function Swatch(props: { name: string; label: string; fallback: string }) {
   const value = () => doc.theme[props.name] ?? props.fallback;
@@ -1498,7 +1497,7 @@ export function Settings(props: { onClose(): void }) {
         </header>
         <div class="set">
           <nav class="set-nav">
-            <For each={SECTIONS.filter((s) => s.id !== 'trading' || tradingOpen())}>
+            <For each={SECTIONS}>
               {(s) => (
                 <button classList={{ on: section() === s.id }} onClick={() => setSection(s.id)}>
                   <Icon name={s.icon} size={14} />
@@ -1517,9 +1516,7 @@ export function Settings(props: { onClose(): void }) {
               <SoundsSection />
             </Show>
             <Show when={section() === 'trading'}>
-              <Show when={tradingOpen()} fallback={<p class="dim">{tl('Trading is not open yet.')}</p>}>
-                <TradingSettings />
-              </Show>
+              <TradingSettings />
             </Show>
             <Show when={section() === 'general'}>
               <GeneralSection />

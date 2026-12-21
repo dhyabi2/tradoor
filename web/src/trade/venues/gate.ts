@@ -853,7 +853,9 @@ export class GateConn implements Conn {
     for (const o of orders) {
       const id = this.orderIds.get(o.oid);
       if (!id) continue;
-      first ??= id.startsWith('p') ? (await this.rested(`Cancel ${o.coin} trigger order`, 'DELETE', `/price_orders/${id.slice(1)}`)).error : await this.request('futures.order_cancel', { order_id: id }, `Cancel ${o.coin} order`);
+      const no = id.startsWith('p') ? (await this.rested(`Cancel ${o.coin} trigger order`, 'DELETE', `/price_orders/${id.slice(1)}`)).error : await this.request('futures.order_cancel', { order_id: id }, `Cancel ${o.coin} order`);
+      // One refused stops none of the others.
+      first ??= no;
     }
     if (orders.some((o) => this.orderIds.get(o.oid)?.startsWith('p'))) void this.snapshot();
     return first;
@@ -1014,7 +1016,8 @@ export class GateConn implements Conn {
     let first: string | null = null;
     for (const c of children) {
       const id = this.idByText(c.id);
-      if (id) first ??= await this.request('futures.order_cancel', { order_id: id }, what ?? '', what === null);
+      const no = id ? await this.request('futures.order_cancel', { order_id: id }, what ?? '', what === null) : null;
+      first ??= no;
     }
     return first;
   }

@@ -35,6 +35,7 @@ import { countdown, fundingRate, nextFunding } from '../trade/funding-now';
 import { Slider } from '../trade/Slider';
 import { orderLiq } from '../trade/liq';
 import { netName, PAPER_ID, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
+import { Opening } from '../trade/Opening';
 import type { GuideKind } from '../trade/OrderGuide';
 import '../trade/trade.css';
 import { activate, addPanel, newPanel, tabsOf, type Panel, type TradePanelState } from '../workspace/model';
@@ -82,7 +83,7 @@ export default function TradePanel(props: { panel: TradePanelState }) {
           </Show>
         </div>
       </Show>
-      <Show when={trade.ready() || (training && trade.accounts().length > 0)} fallback={<p class="empty">{trade.unanswered() ? tl("tradoor's server is not answering. Your accounts open here as soon as it does. Orders and positions stay on the exchange; algos and the liquidation guard wait until then.") : tl('Opening the accounts…')}</p>}>
+      <Show when={trade.ready() || (training && trade.accounts().length > 0)} fallback={<Opening />}>
         <Show
           when={account()}
           fallback={

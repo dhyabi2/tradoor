@@ -11,7 +11,6 @@ import { toast } from '../lib/toasts';
 import type { BacktestResult } from '../engine/protocol';
 import { coinOfMarket, flatten, order, placeOf, start, trade } from './client';
 import { tl, tlf } from '../lib/i18n';
-import { tradingOpen } from './present';
 
 export interface LiveSettings {
   on: boolean;
@@ -46,7 +45,7 @@ async function ready(account: string) {
 
 /** The order a bar closed with, sent to the account. */
 export async function act(v: BacktestResult): Promise<void> {
-  if (!v.ok || !tradingOpen()) return;
+  if (!v.ok) return;
   const s = liveSettings(`${v.market}|${v.timeframe}`);
   if (!s?.on || !(v.next === 1 || v.next === -1 || v.next === 2)) return;
   const bar = `${v.market}|${v.timeframe}|${v.time[v.time.length - 1]}`;

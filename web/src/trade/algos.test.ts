@@ -354,3 +354,16 @@ Deno.test('at a time; or the first of several; stopped, it sends nothing', async
   assertEquals(r.last()?.status, 'stopped');
   assertEquals(g.log, []);
 });
+
+Deno.test('a TWAP told to close at its bounds closes the side it trades alone where both are held, and says so if refused', async () => {
+  const spec: AlgoSpec = { ...base, kind: 'twap', buy: true, size: 0.5, minutes: 0.01, lots: 2, jitter: 0, irregular: 0, bounds: { low: 95, high: 105, action: 'close' }, slice: 'market', timeout: 0.5, onTimeout: 'market' };
+  for (const [sizes, no, side, status] of [[[1, -2], null, true, 'stopped'], [[1], null, undefined, 'stopped'], [[1], 'refused', undefined, 'failed']] as const) {
+    const f = new Fake();
+    f.move(90, 90.5);
+    const asked: unknown[] = [];
+    Object.assign(f.conn, { state: { positions: sizes.map((size) => ({ coin: 'BTC', size })) }, flatten: async (...a: unknown[]) => (asked.push(a[2]), no) });
+    const { last } = run(f, spec);
+    await wait(800);
+    assertEquals([asked, last()?.status], [[side], status]);
+  }
+});

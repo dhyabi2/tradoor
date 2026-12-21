@@ -555,7 +555,11 @@ export class PaperConn implements Conn {
 
   async cancel(orders: { coin: string; oid: number }[]): Promise<string | null> {
     let first: string | null = null;
-    for (const o of orders) first ??= (await this.asked(`Cancel ${o.coin} order`, 'DELETE', `/orders/${o.oid}`)).error;
+    for (const o of orders) {
+      const { error } = await this.asked(`Cancel ${o.coin} order`, 'DELETE', `/orders/${o.oid}`);
+      // One refused (it filled a moment before) stops none of the others.
+      first ??= error;
+    }
     return first;
   }
 

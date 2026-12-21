@@ -296,3 +296,10 @@ test('a line dragged to any price moves the order to one on the coin\'s step; a 
     await t.tearDown();
   }
 });
+
+Deno.test('several cancelled at once in Training: one refused stops none of the others', async () => {
+  const asked: string[] = [];
+  const self = { asked: async (_what: string, _method: string, path: string) => (asked.push(path), { error: path === '/orders/1' ? 'already filled' : null }) };
+  assertEquals(await PaperConn.prototype.cancel.call(self as never, [1, 2, 3].map((oid) => ({ coin: 'BTC', oid }))), 'already filled');
+  assertEquals(asked, ['/orders/1', '/orders/2', '/orders/3']);
+});

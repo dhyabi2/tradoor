@@ -14,6 +14,7 @@ mod announce;
 mod promos;
 mod api;
 mod catalog;
+mod depth;
 mod discord;
 mod dns;
 mod drives;
@@ -324,7 +325,8 @@ async fn main() -> anyhow::Result<()> {
             tape::start(&cli.data_dir);
             footprint::Footprint::start(work.clone(), doh.clone(), catalog.clone());
             settled::start(work.clone(), &cli.data_dir);
-            heatmap::Heatmap::start(work.clone(), doh.clone());
+            let heatmap = heatmap::Heatmap::start(work.clone(), doh.clone());
+            depth::Recorder::start(work.clone(), heatmap, &doh)?;
             heatmap_history::start(work.clone(), doh.clone());
             let history: Vec<String> = cli.footprint_history.iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
             footprint_history::start(work.clone(), &doh, cli.data_dir.join("footprint-archive"), history)?;

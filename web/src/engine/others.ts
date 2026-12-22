@@ -10,7 +10,7 @@ import { listing } from '../lib/catalog-wire';
 import { parseMarket, ratioLegs } from '../lib/markets';
 import { nativeOf } from '../lib/native';
 import { resolveOther } from '../lib/other-markets';
-import { serve, servedCoin, type Served } from './served';
+import { readServed, serve, servedCoin, type Served } from './served';
 import { emptyCols, openSeries, type CandleSeries, type Cols, type Series } from './history';
 import { lacksUtcOf, marketInterval } from './intervals';
 import type { OtherBars } from './formula';
@@ -109,7 +109,7 @@ export class OtherMarkets {
 
   private async load(name: string, h: Held): Promise<void> {
     // What the server records, in place of a market: see served.ts.
-    if (/^(oi|funding|liq|longshort)/.test(name)) {
+    if (readServed(name)) {
       const own = parseMarket(ratioLegs(this.chart)?.[0] ?? this.chart);
       const base = (await listing()).products.find((p) => p.market === `${own?.venue}:${own?.symbol}`)?.base;
       const served = serve(name, own ? servedCoin(base, own.symbol) : null, () => this.host.due());

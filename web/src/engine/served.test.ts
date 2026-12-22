@@ -56,3 +56,14 @@ Deno.test('the long/short ratio averages the exchanges it has, one alone when na
 Deno.test('steps: days for daily bars, never under five minutes for long/short', () => {
   assertEquals([stepFor(M), stepFor(M, 'longshort'), stepFor(4 * H), stepFor(24 * H), stepFor(7 * 24 * H)], [M, 5 * M, H, 24 * H, 24 * H]);
 });
+
+Deno.test('order book depth is the last reading by a bar’s end, and stands a bar and five minutes', () => {
+  assertEquals(readServed('depth-2.5'), { kind: 'depth-2.5', coin: null });
+  assertEquals(readServed('depth-1-coinbase-spot:ETH'), { kind: 'depth-1-coinbase-spot', coin: 'ETH' });
+  assertEquals(readServed('depth-5+okx-spot+okx-perp')?.kind, 'depth-5+okx-spot+okx-perp');
+  const got = { time: [0, M, 2 * M], open: [3, 3, 2], close: [0.2, 0.5, -0.4], volume: [100, 100, 100], buy: [60, 75, 30] };
+  const [n, , , c, v, b] = fold('depth-1', got, [0, 2 * M, 4 * M, 10 * M]);
+  assertEquals([n[0], c[0], v[0], b[0]], [3, 0.5, 100, 75]);
+  assertEquals([n[1], c[1], c[2]], [2, -0.4, -0.4], 'the next bar opens with it');
+  assertEquals(c[3], NaN_, 'not past a bar and five minutes');
+});

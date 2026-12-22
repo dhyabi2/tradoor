@@ -14,15 +14,22 @@
  * - `longshort`, `longshort-binance|bybit|okx`: accounts long over accounts
  *   short, on the three exchanges averaged or on one, as candles; its volume is
  *   the percentage long, the bar's average.
+ * - `depth-1`, `depth-2.5`, `depth-5`: what rests in the order books within that
+ *   many percent of the price, every exchange's or those named after it
+ *   (`depth-1-coinbase-spot+okx-spot`), as the bar closed: its volume the dollars
+ *   bid and asked, the buyers the bids, its close the bids less the asks over the
+ *   two together, its open how many exchanges are in it.
  *
  * Bars a day or longer are read in days, which reach back as far as the
  * server keeps.
  */
 import { coinOf } from './open-interest';
 
-export type ServedKind = 'oi' | 'funding' | 'liquidations' | 'liquidations-usd' | 'longshort' | 'longshort-binance' | 'longshort-bybit' | 'longshort-okx';
+export type ServedKind = 'oi' | 'funding' | 'liquidations' | 'liquidations-usd' | 'longshort' | 'longshort-binance' | 'longshort-bybit' | 'longshort-okx' | `depth-${string}`;
 
-const NAME = /^(oi|funding|liquidations|liquidations-usd|longshort(?:-binance|-bybit|-okx)?)(?::([A-Z0-9]+))?$/;
+const NAME = /^(oi|funding|liquidations(?:-usd)?|longshort(?:-binance|-bybit|-okx)?|depth-[^:]+)(?::([A-Z0-9]+))?$/;
+/** Where the server answers each, by its name's first word. */
+const PATHS: Record<string, string> = { oi: 'open-interest', funding: 'funding', liquidations: 'liquidation-history', longshort: 'long-short', depth: 'depth' };
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -62,28 +69,28 @@ export function stepsOf(kind: ServedKind, got: Record<string, (number | null)[] 
   const time = got.time as number[];
   const col = (k: string) => (got[k] as number[] | undefined) ?? time.map(() => Number.NaN);
   const none = time.map(() => Number.NaN);
-  if (kind === 'liquidations' || kind === 'liquidations-usd') {
+  if (kind.startsWith('liq')) {
     const [long, short] = kind === 'liquidations' ? [col('long'), col('short')] : [col('longUsd'), col('shortUsd')];
     return { time, cols: [none, none, none, none, long.map((l, i) => l + short[i]!), short], since: (got.since as number | null) ?? Infinity };
   }
   if (kind.startsWith('longshort')) {
     const one = kind.split('-')[1];
-    const exchanges = one ? [one] : ['binance', 'bybit', 'okx'];
+    const exchanges = (one ? [one] : ['binance', 'bybit', 'okx']).map(col);
     const long = time.map((_, i) => {
-      const read = exchanges.map((e) => (got[e] as (number | null)[] | undefined)?.[i]).filter((v): v is number => typeof v === 'number');
-      return read.length > 0 ? read.reduce((a, b) => a + b, 0) / read.length : Number.NaN;
+      // A missing reading is null: left out, and with none left the average is NaN.
+      const read = exchanges.map((e) => e[i]!).filter(Number.isFinite);
+      return read.reduce((a, b) => a + b, 0) / read.length;
     });
     const ratio = long.map((l) => (l < 100 ? l / (100 - l) : Number.NaN));
     return { time, cols: [ratio, ratio, ratio, ratio, long, none], since: -Infinity };
   }
-  return { time, cols: [col('open'), col('high'), col('low'), col('close'), kind === 'funding' ? col('mean') : none, none], since: -Infinity };
+  return { time, cols: [col('open'), col('high'), col('low'), col('close'), col(kind === 'funding' ? 'mean' : 'volume'), col('buy')], since: -Infinity };
 }
 
 /** `newer` in place of `older` from its first step on. */
 function merge(older: Steps, newer: Steps): Steps {
-  if (newer.time.length === 0) return { ...older, since: Math.min(older.since, newer.since) };
-  let keep = older.time.findIndex((t) => t >= newer.time[0]!);
-  if (keep < 0) keep = older.time.length;
+  // All of it, where there is nothing newer.
+  const keep = older.time.filter((t) => !(t >= newer.time[0]!)).length;
   return { time: [...older.time.slice(0, keep), ...newer.time], cols: older.cols.map((c, f) => [...c.slice(0, keep), ...newer.cols[f]!]), since: Math.min(older.since, newer.since) };
 }
 
@@ -93,7 +100,7 @@ function merge(older: Steps, newer: Steps): Steps {
  */
 export function foldSteps(kind: ServedKind, steps: Steps, time: Float64Array, out: Float64Array, at: number): void {
   const n = time.length;
-  const sums = kind === 'liquidations' || kind === 'liquidations-usd';
+  const sums = kind.startsWith('liq');
   let j = 0;
   let last = Number.NaN;
   let lastAt = -Infinity;
@@ -114,15 +121,20 @@ export function foldSteps(kind: ServedKind, steps: Steps, time: Float64Array, ou
       b += s[5]![k]!;
     }
     j = k;
+    if (kind.startsWith('depth')) {
+      // The last reading by the bar's end, whole; into a bar with none, for a bar and five minutes.
+      if (start - steps.time[k - 1]! <= time[1]! - time[0]! + 5 * MINUTE) steps.cols.forEach((c, f) => (out[at + f * n + i] = c[k - 1]!));
+      continue;
+    }
     const put = (f: number, value: number) => (out[at + f * n + i] = value);
     if (sums) {
       if (count > 0 || end > steps.since) {
-        for (let f = 0; f < 5; f += 1) put(f, count > 0 ? v : 0);
-        put(5, count > 0 ? b : 0);
+        for (let f = 0; f < 5; f += 1) put(f, v);
+        put(5, b);
       }
       continue;
     }
-    if (count > 0 && Number.isFinite(c)) {
+    if (Number.isFinite(c)) {
       [o, h, l, c].forEach((x, f) => put(f, x));
       if (averaged(kind)) put(4, v / count);
       [last, lastAt] = [c, start];
@@ -162,11 +174,11 @@ export class Served {
     if (key === this.key) return;
     this.stop();
     this.key = key;
-    const path = this.kind === 'oi' ? 'open-interest' : this.kind === 'funding' ? 'funding' : this.kind.startsWith('longshort') ? 'long-short' : 'liquidation-history';
+    const path = PATHS[this.kind.split('-')[0]!];
     const load = async (since: number, tail: boolean) => {
       const req = ++this.request;
       try {
-        const res = await fetch(`/api/${path}?coin=${this.coin}&step=${step}&from=${since}`);
+        const res = await fetch(`/api/${path}?coin=${this.coin}&step=${step}&from=${since}&of=${this.kind}`);
         if (!res.ok || req !== this.request) return;
         const got = stepsOf(this.kind, await res.json());
         this.steps = tail ? merge(this.steps, got) : got;
@@ -178,7 +190,7 @@ export class Served {
     void load(from, false);
     this.timer = setInterval(() => {
       const t = this.steps.time;
-      void load(t.length > 0 ? t[t.length - 1]! : from, t.length > 0);
+      void load(t.at(-1) ?? from, true);
     }, REFRESH_MS);
   }
 

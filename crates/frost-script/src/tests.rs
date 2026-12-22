@@ -84,6 +84,7 @@ fn source(name: &str) -> &'static str {
         "aggregatedvolume" => include_str!("../sources/aggregatedvolume.frost"),
         "aggregatedliquidations" => include_str!("../sources/aggregatedliquidations.frost"),
         "aggregatedfunding" => include_str!("../sources/aggregatedfunding.frost"),
+        "obdepth" => include_str!("../sources/obdepth.frost"),
         "longshortratio" => include_str!("../sources/longshortratio.frost"),
         "coinbasepremium" => include_str!("../sources/coinbasepremium.frost"),
         _ => panic!("no source {name}"),
@@ -703,7 +704,6 @@ fn a_title_names_the_script_in_the_legend_from_its_settings() {
     assert_eq!(run_with_buyers(source("cvdaggregated"), &[1.0, 2.0, 1.0], c).title.as_deref(), Some("CVD Aggregated · Spot · ETH · USD"));
     assert_eq!(run_with_buyers(source("cvdaggregated"), &[2.0], c).title.as_deref(), Some("CVD Aggregated · Both · Coin"));
     assert_eq!(check("plot(close, \"C\")").unwrap().title, None, "a script without one keeps its name");
-    fails("title(\"Close \" + str(close))\nplot(close, \"C\")", 1, "the same on every bar");
     fails("title(\"A\")\ntitle(\"B\")\nplot(close, \"C\")", 2, "once a script");
 }
 
@@ -897,6 +897,37 @@ fn the_long_short_ratio_reads_all_three_or_one_exchange() {
     let pct = run_given("longshortratio", &[9.0, 3.0, 1.0], &bare, given);
     assert_eq!(line(&pct, "Long/Short"), vec![66.0; n]);
     assert_eq!(pct.title.as_deref(), Some("Long/Short Ratio · OKX · Long % · XAU"));
+}
+
+#[test]
+fn a_title_that_changes_is_the_last_bars() {
+    let (time, [open, high, low, close, volume], _) = two_markets();
+    let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
+    let out = run("title(\"Bar \" + str(bar_index) + \" of them\")\nplot(close, \"C\")".replace("bar_index", "cum(1)").as_str(), &[], &bare, 2).unwrap();
+    assert_eq!(out.title, Some(format!("Bar {} of them", time.len())));
+}
+
+#[test]
+fn ob_depth_reads_the_ticked_books_together_and_counts_them() {
+    let (time, [open, high, low, close, volume], _) = two_markets();
+    let bare = Bars { time: &time, open: &open, high: &high, low: &low, close: &close, volume: &volume, buy: &[], others: &[] };
+    let n = time.len();
+    let given = |_: &str| [vec![12.0; n], vec![0.115; n], vec![0.115; n], vec![0.115; n], vec![200.0; n], vec![111.5; n]];
+    let first = run(source("obdepth"), &[], &bare, 2).unwrap();
+    assert_eq!(first.wanted, ["depth-1+binance-perp+binance-spot+okx-perp+okx-spot+coinbase-spot+kraken-perp+kraken-spot+bitstamp-spot+bitfinex-spot+deribit-perp+kucoin-perp+aster-perp+hyperliquid-perp"]);
+    assert_eq!(first.title.as_deref(), Some("OB Depth 1%"), "no count until it is read");
+    let out = run_given("obdepth", &[], &bare, given);
+    assert_eq!(out.title.as_deref(), Some("OB Depth 1% (12 venues)"));
+    let bars = out.candles.as_ref().unwrap();
+    assert_eq!((bars.title.as_str(), &bars.bars[n - 1][..]), ("OB Depth", &[0.0, 0.115, 0.0, 0.115][..]), "from nothing to the value");
+    // Spot, ether, within 2.5%, Coinbase alone.
+    let one = run_given("obdepth", &[1.0, 2.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], &bare, |m| {
+        assert_eq!(m, "depth-2.5+coinbase-spot:ETH");
+        [vec![1.0; n], vec![-0.2; n], vec![-0.2; n], vec![-0.2; n], vec![10.0; n], vec![4.0; n]]
+    });
+    assert_eq!(one.title.as_deref(), Some("OB Depth 2.5% · ETH (1 venue)"));
+    let none = run(source("obdepth"), &[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], &bare, 2).unwrap();
+    assert!(none.wanted.is_empty() && none.candles.unwrap().bars.iter().all(|b| b[3].is_nan()));
 }
 
 #[test]

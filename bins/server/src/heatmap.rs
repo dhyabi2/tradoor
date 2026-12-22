@@ -36,6 +36,7 @@ use tradoor_codec::heat::{self, Column, MID, ROWS};
 use tradoor_store::now_ms;
 
 use crate::api::{aside, ApiError, ApiResult, AppState};
+use crate::depth::{self, Bands};
 use crate::dns::Doh;
 
 /// The market recorded, and a row's height in dollars.
@@ -77,6 +78,10 @@ const MAX_EVERY: i64 = 3_600_000;
 const FLUSH: Duration = Duration::from_secs(60);
 /// Levels further than this share of the price are let go: no row reaches them.
 const REACH: f64 = 0.06;
+/// A book is given to depth.rs once it has been whole this long: its snapshot is a third
+/// of a percent deep, and what rests further out is heard of only as it changes.
+/// Within 1% it stands by three minutes, within 5% by ten (measured 2026-12-22).
+const FILLED: Duration = Duration::from_secs(600);
 const RETRY_SECS: [u64; 5] = [1, 3, 5, 10, 30];
 const SILENCE: Duration = Duration::from_secs(30);
 
@@ -174,6 +179,12 @@ impl Book {
         true
     }
 
+    /// Dollars bid and asked at each depth of depth.rs.
+    fn bands(&self) -> Bands {
+        let side = |s: &Side| s.iter().map(|(p, n)| (*p as f64 / 100.0, *p as f64 / 100.0 * n)).collect();
+        depth::bands(&[depth::Book { bids: side(&self.bids), asks: side(&self.asks) }])
+    }
+
     fn mid(&self) -> Option<f64> {
         let (bid, ask) = (*self.bids.keys().next_back()?, *self.asks.keys().next()?);
         (bid < ask).then(|| (bid + ask) as f64 / 200.0)
@@ -224,11 +235,13 @@ pub struct Heatmap {
     pool: deadpool_postgres::Pool,
     /// Each market's blocks being filled.
     open: Mutex<HashMap<&'static str, Open>>,
+    /// Dollars near each market's price as last summed, and when, by symbol: see depth.rs.
+    near: Mutex<HashMap<&'static str, (i64, Bands)>>,
 }
 
 impl Heatmap {
     pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>) -> Arc<Self> {
-        let it = Arc::new(Self { pool, open: Mutex::new(HashMap::new()) });
+        let it = Arc::new(Self { pool, open: Mutex::new(HashMap::new()), near: Mutex::new(HashMap::new()) });
         let run = it.clone();
         tokio::spawn(async move {
             // The blocks a restart broke into, read back once: every write after is the whole block.
@@ -246,6 +259,12 @@ impl Heatmap {
         });
         tracing::info!(markets = ?MARKETS.iter().map(|m| m.market).collect::<Vec<_>>(), "recording the order book heatmap");
         it
+    }
+
+    /// Dollars bid and asked near a coin's price, where its book is whole and has been long enough to have filled.
+    pub fn depth(&self, coin: &str) -> Bands {
+        let symbol = format!("{coin}USDT");
+        self.near.lock().ok().and_then(|n| n.get(symbol.as_str()).copied()).filter(|(at, _)| now_ms() - at < 60_000).map(|(_, b)| b).unwrap_or_default()
     }
 
     /// The blocks the time now falls in, as far as they were written before a restart.
@@ -313,6 +332,7 @@ async fn session(it: &Arc<Heatmap>, doh: &Doh, http: &reqwest::Client, url: &str
         anyhow::Ok(serde_json::from_slice::<Value>(&body)?)
     }));
     let mut heard = Instant::now();
+    let mut whole = heard;
     let mut tick = tokio::time::interval(Duration::from_millis(SAMPLE_MS as u64));
     loop {
         tokio::select! {
@@ -343,11 +363,15 @@ async fn session(it: &Arc<Heatmap>, doh: &Doh, http: &reqwest::Client, url: &str
                     anyhow::bail!("the snapshot and the stream do not line up");
                 }
                 buffered.clear();
+                whole = Instant::now();
                 tracing::info!(market = m.market, "heatmap book whole");
             }
             _ = tick.tick() => {
                 let now = now_ms();
                 if let Some(column) = book.column(now.div_euclid(SAMPLE_MS), m.step) {
+                    if whole.elapsed() >= FILLED && let Ok(mut near) = it.near.lock() {
+                        near.insert(m.symbol, (now, book.bands()));
+                    }
                     for (res, block) in it.add(m, column) {
                         if let Err(e) = write(&it.pool, m, res, &block).await {
                             tracing::warn!(error = %e, "writing heatmap columns");
@@ -536,6 +560,7 @@ mod tests {
     fn columns_fill_blocks_at_both_resolutions() {
         let it = Heatmap {
             pool: deadpool_postgres::Config { url: Some("postgres://nobody@127.0.0.1:1/none".into()), ..Default::default() }.create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls).unwrap(),
+            near: Mutex::default(),
             open: Mutex::new(HashMap::new()),
         };
         let column = |k: i64, size: f64| Column { k, base: 2_272, q: vec![heat::quantize(size); ROWS], bid: 0 };

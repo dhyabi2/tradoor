@@ -812,7 +812,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 /* A narrow chart, a phone's: a row keeps its name and first figure, the symbol line its prices. */
 @container (max-width: 520px) {
   .layer .val.extra, .layer > .dim { display: none; }
-  .layer .name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .layer .name { max-width: clamp(150px, 100cqw - 175px, 200px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .legend .line .where, .legend .line .vol { display: none; }
   /* The symbol and the bar's change on one line, the four prices smaller on the next. */
   .legend .line { gap: 0 8px; }

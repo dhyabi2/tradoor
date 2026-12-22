@@ -38,6 +38,8 @@ pub const LONG_SHORT: Kind = Kind { name: "long-short", step: 5 * MINUTE, scales
 pub const FUNDING: Kind = Kind { name: "funding", step: HOUR, scales: &[6], fold: Fold::Mean };
 /// Each venue's open interest in coins, in `open_interest::OiVenue::ALL` order.
 pub const OPEN_INTEREST: Kind = Kind { name: "open-interest", step: HOUR, scales: &[4; 15], fold: Fold::Last };
+/// Dollars bid and asked at each depth of each exchange, in `depth::VENUES` order.
+pub const DEPTH: Kind = Kind { name: "depth", step: MINUTE, scales: &[0; crate::depth::WIDTH], fold: Fold::Last };
 
 pub fn step_name(step: i64) -> String {
     match step {
@@ -322,7 +324,7 @@ pub struct Source {
     pub drop: Option<&'static str>,
 }
 
-pub const SOURCES: [Source; 4] = [
+pub const SOURCES: [Source; 5] = [
     Source {
         kind: &LIQUIDATIONS,
         day: "SELECT coin, time, long_qty, short_qty, long_usd, short_usd FROM liquidation_minute WHERE time >= $1 AND time < $2 ORDER BY coin, time",
@@ -346,6 +348,12 @@ pub const SOURCES: [Source; 4] = [
         day: "SELECT DISTINCT ON (coin, venue, h) coin, (time / 3600000) * 3600000 AS h, venue, oi FROM open_interest WHERE time >= $1 AND time < $2 ORDER BY coin, venue, h, time DESC",
         venues: true,
         drop: None,
+    },
+    Source {
+        kind: &DEPTH,
+        day: "SELECT coin, time, data FROM depth_minute WHERE time >= $1 AND time < $2 ORDER BY coin, time",
+        venues: false,
+        drop: Some("depth_minute"),
     },
 ];
 
@@ -435,6 +443,8 @@ async fn close(pool: &deadpool_postgres::Pool, archive: &Archive, source: &Sourc
                     row[i] = r.get(3);
                 }
                 row
+            } else if *r.columns()[2].type_() == tokio_postgres::types::Type::FLOAT8_ARRAY {
+                r.get(2)
             } else {
                 (0..width).map(|c| r.get::<_, Option<f64>>(c + 2).unwrap_or(f64::NAN)).collect()
             };

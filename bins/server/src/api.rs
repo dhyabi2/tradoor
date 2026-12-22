@@ -244,6 +244,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/funding", get(crate::funding::candles))
         .route("/liquidation-history", get(liquidations::history))
         .route("/long-short", get(crate::long_short::history))
+        .route("/depth", get(crate::depth::history))
         .route("/index/candles", get(indices::candles))
         .route("/index/latest", get(indices::latest))
         .route("/journal", get(journal::list).post(journal::create))

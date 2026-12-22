@@ -586,7 +586,8 @@ pub struct Program {
     /// `overlay(height, gap)`: drawn in the candle pane along its foot, this share of it tall, the candles kept the other share above it.
     pub overlay: Option<(f64, f64)>,
     /// `title(text)`: its name in the legend, from its settings — `CVD · Spot · USD`.
-    pub title: Option<String>,
+    /// Which of its texts holds it.
+    pub title: Option<usize>,
     /// The orders it gives, each once at most: a strategy where it gives an entry.
     pub orders: Vec<Order>,
 }
@@ -1627,15 +1628,16 @@ impl<'a> Compiler<'a> {
             }
             "title" => {
                 let [t] = args else { return Err(Error::at(node.at, "title(text)")) };
-                // Worked out once: a text of words and settings, never one that changes bar to bar.
-                let Tx::Lit(text) = self.text(t, true)? else { return Err(Error::at(t.at, "a title is written from texts and settings alone, the same on every bar")) };
-                if text.chars().count() > 2 * MAX_TITLE {
+                // Kept as a variable of the script's is: one that changes from bar to bar is the last bar's.
+                let text = self.text(t, true)?;
+                if matches!(&text, Tx::Lit(l) if l.chars().count() > 2 * MAX_TITLE) {
                     return Err(Error::at(t.at, format!("a title is {} characters at most", 2 * MAX_TITLE)));
                 }
-                if self.program.title.replace(text.to_string()).is_some() {
+                let slot = self.new_text(t.at)?;
+                if self.program.title.replace(slot).is_some() {
                     return Err(Error::at(node.at, "title(…) once a script"));
                 }
-                Ok(None)
+                Ok(Some(Run::SetText(slot, text)))
             }
             "overlay" => {
                 let a = self.bind(node.at, name, &["height", "gap"], args, named)?;

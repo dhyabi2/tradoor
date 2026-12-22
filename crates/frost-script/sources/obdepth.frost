@@ -1,0 +1,43 @@
+// OB Depth
+// How the order book leans: the dollars bid less the dollars asked within 1%,
+// 2.5% or 5% of the price, over the two together, on the exchanges you tick
+// added up. From -1, only sellers waiting, to 1, only buyers: above zero in the
+// theme's up colour, below it in its down colour. An exchange counts where the
+// book it publishes reaches that far, and the title says how many do. BingX and
+// MEXC show books many times the others' size, so they start unticked.
+// Recorded by the tradoor server every minute for BTC, ETH and SOL, each bar as
+// it closed. As a script: close("depth-1") is every exchange's together,
+// close("depth-2.5-coinbase-spot:ETH") one's, close("depth-5-okx-spot+okx-perp")
+// some; volume(…) is the dollars bid and asked, delta(…) the bids less the
+// asks, open(…) how many exchanges are in it.
+pane own
+input depth = "1%" from "1%", "2.5%", "5%" "Within"
+input coin = "Chart" from "Chart", "BTC", "ETH", "SOL" "Coin"
+input kind = "Both" from "Both", "Perp", "Spot" "Markets"
+input binance = true "Binance"
+input okx = true "OKX"
+input coinbase = true "Coinbase"
+input kraken = true "Kraken"
+input bitstamp = true "Bitstamp"
+input bitfinex = true "Bitfinex"
+input deribit = true "Deribit"
+input kucoin = true "KuCoin"
+input aster = true "Aster"
+input hyperliquid = true "Hyperliquid"
+input bingx = false "BingX"
+input mexc = false "MEXC"
+
+perp = kind != "Spot"
+spot = kind != "Perp"
+venues = (binance and perp ? "+binance-perp" : "") + (binance and spot ? "+binance-spot" : "") + (okx and perp ? "+okx-perp" : "") + (okx and spot ? "+okx-spot" : "") + (coinbase and spot ? "+coinbase-spot" : "") + (kraken and perp ? "+kraken-perp" : "") + (kraken and spot ? "+kraken-spot" : "") + (bitstamp and spot ? "+bitstamp-spot" : "") + (bitfinex and spot ? "+bitfinex-spot" : "") + (deribit and perp ? "+deribit-perp" : "") + (kucoin and perp ? "+kucoin-perp" : "") + (aster and perp ? "+aster-perp" : "") + (hyperliquid and perp ? "+hyperliquid-perp" : "") + (bingx and perp ? "+bingx-perp" : "") + (mexc and perp ? "+mexc-perp" : "")
+within = depth == "1%" ? "1" : depth == "2.5%" ? "2.5" : "5"
+
+// None ticked: nothing is read.
+market = venues == "" ? "" : "depth-" + within + venues + (coin == "Chart" ? "" : ":" + coin)
+counted = open(market)
+
+title("OB Depth " + depth + (coin == "Chart" ? "" : " · " + coin) + (counted > 0 ? " (" + str(counted) + (counted == 1 ? " venue)" : " venues)") : ""))
+
+// Each bar a candle from nothing to the value: solid, and its value tagged on the scale.
+lean = close(market)
+candles(0, max(lean, 0), min(lean, 0), lean, "OB Depth", lean >= 0 ? upcolor : downcolor)

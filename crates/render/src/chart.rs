@@ -2282,7 +2282,7 @@ impl Chart {
     /// of the last one, as the price badge does.
     fn badge_color(&self, study: &ComputedStudy, line: &tradoor_core::studies::StudyLine, index: usize, li: usize, end: usize) -> Color {
         let t = &self.theme;
-        let given = study.art.as_ref().and_then(|a| a.candle_colors[..a.candle_colors.len().min(end)].iter().rev().find(|c| **c != 0)).map(|c| Color::rgba(*c));
+        let given = study.art.as_ref().and_then(|a| a.candle_colors[..a.candle_colors.len().min(end)].iter().rev().find(|c| **c != 0)).map(|c| self.ink(*c));
         match study.candles[..study.candles.len().min(end)].iter().rev().flatten().next() {
             Some(_) if given.is_some() => given.unwrap_or(t.study_up),
             Some(b) if b[3] >= b[0] => self.styles.color(&study.id, "up", t.study_up),
@@ -3833,12 +3833,12 @@ impl Chart {
             // A colour of na from the script: no candle on that bar.
             let color = match given(bodies, i) {
                 Some(0) => continue,
-                Some(rgba) => Color::rgba(rgba),
+                Some(rgba) => self.ink(rgba),
                 None if c >= o => up,
                 None => down,
             };
             let wick_color = match given(wicks, i) {
-                Some(rgba) => Color::rgba(rgba),
+                Some(rgba) => self.ink(rgba),
                 None => color,
             };
             let x = f.snap(self.time.x(i as f64) as f32);
@@ -3857,7 +3857,7 @@ impl Chart {
             if body >= 2.0 {
                 f.crisp_rect(x - body / 2.0, top, body, (bottom - top).max(1.0 / f.dpr), color);
                 if let Some(rgba) = given(borders, i).filter(|c| *c != 0) {
-                    f.stroke_rect(x - body / 2.0, top, body, (bottom - top).max(1.0 / f.dpr), wick, Color::rgba(rgba));
+                    f.stroke_rect(x - body / 2.0, top, body, (bottom - top).max(1.0 / f.dpr), wick, self.ink(rgba));
                 }
             }
         }
@@ -4255,7 +4255,7 @@ impl Chart {
                 label: s.label.clone(),
                 group: s.group.as_str(),
                 hidden,
-                lines: s.lines.iter().enumerate().map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.shown_color(&s.id, l, index, li), self.styles.of(&s.id, l.key).width.unwrap_or(l.width))).collect(),
+                lines: s.lines.iter().enumerate().map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), if l.style == LineStyle::None { self.badge_color(s, l, index, li, usize::MAX) } else { self.shown_color(&s.id, l, index, li) }, self.styles.of(&s.id, l.key).width.unwrap_or(l.width))).collect(),
                 stats: s.stats.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
             });
         }
@@ -6245,6 +6245,16 @@ mod tests {
         c.set_formula("fx-k", "Mine", "pane\t1\ncandles\t1\t0\t0\t0\tBars\n", &values[..4 * n], false);
         assert!(c.formulas[0].art.as_ref().is_some_and(|a| a.ohlc));
         let bars = c.render(1_800_000_000_000).positions.len();
+        // upcolor and downcolor are the theme's, on the bar and on its value alike.
+        for (ink, theirs) in [(1.0, c.theme.study_up), (2.0, c.theme.study_down)] {
+            let mut own = values[..4 * n].to_vec();
+            own.extend(vec![ink; n]);
+            c.set_formula("fx-k", "Mine", "pane\t1\ncandles\t0\t1\t0\t0\tLean\n", &own, false);
+            let (drawn, (i0, i1)) = (inked(&mut c, theirs), c.visible_indices(0.0));
+            assert!(drawn >= 4 * (i1.min(n - 1) - i0), "each body in view in it: {drawn}, {i0} to {i1} of {n}");
+            let meta = c.studies_meta();
+            assert_eq!(meta.iter().find(|m| m.id == "fx-k").expect("listed").lines[0].2, theirs);
+        }
         c.set_formula("fx-k", "Mine", "pane\t1\nplot\tline\t0\t15\t0\t0\t0\tNone\n", &values[..n], false);
         let none = c.render(1_800_000_000_000).positions.len();
         assert!(candles > none && bars > none, "{candles} and {bars} against {none}");

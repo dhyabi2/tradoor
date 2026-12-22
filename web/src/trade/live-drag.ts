@@ -55,21 +55,25 @@ const said = (coin: unknown, what: string, no: string | null, at: number) =>
 /** How far from a held finger, in pixels, an order system line is the one it picks up: the engine's own reach,
  *  as the engine then takes the line where the finger is. */
 const HOLD_REACH = 8;
+/** A preview's handle is a finger's width: it is pressed at once, not held, and nothing else is near it to take instead. */
+const DRAFT_REACH = 18;
 
 /**
  * An order's or a position's line nearest a finger held still at `y`, within reach, and its own height. Found
  * from the prices at the finger and 8 px under it: the engine names no line under a finger that is down.
  */
-export async function lineAt(y: number, lines: { id: number; shape: { style?: Style; points?: { price?: unknown }[] } }[], priceAt: (y: number) => Promise<number | null>): Promise<{ id: number; y: number } | null> {
+export async function lineAt(y: number, lines: { id: number; shape: { style?: Style; points?: { price?: unknown }[] } }[], priceAt: (y: number) => Promise<number | null>, drafts = false): Promise<{ id: number; y: number } | null> {
   const [p0, p1] = await Promise.all([priceAt(y), priceAt(y + 8)]);
   if (!p0 || !p1 || p0 === p1) return null;
   const perPx = (p0 - p1) / 8;
   let found: { id: number; y: number } | null = null;
-  let near = HOLD_REACH;
+  let near = drafts ? DRAFT_REACH : HOLD_REACH;
   for (const { id, shape } of lines) {
     const live = shape.style?.live;
     const price = Number(shape.points?.[0]?.price);
-    if ((live !== 'order' && live !== 'entry') || !(price > 0)) continue;
+    // `drafts`: a preview's line that moves a field (the Scale tab's ends, a ticket's TP), taken as a drawing's handle is.
+    const ok = drafts ? live === 'draft' && !!shape.style?.field : live === 'order' || live === 'entry';
+    if (!ok || !(price > 0)) continue;
     const off = (price - p0) / perPx;
     if (Math.abs(off) <= near) (near = Math.abs(off)), (found = { id, y: y - off });
   }
@@ -112,6 +116,52 @@ export async function dragOrder(o: { style: Style; from: number; press: number; 
   addEventListener('pointermove', move);
   addEventListener('pointerup', up);
   addEventListener('pointercancel', up);
+}
+
+/**
+ * A ticket's take profit or stop, not placed yet, held and dragged: the band an order's gets, from the ticket's
+ * entry to the line, saying how far from the entry it is. The engine moves the line; the field follows on let-go.
+ */
+export async function dragDraft(o: { id: number; y: number; lines: { id: number; shape: { style: Style; points: { price: number }[] } }[]; last: number | undefined; press: number; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void }): Promise<void> {
+  const s = o.lines.find((x) => x.id === o.id)?.shape.style;
+  const side = s?.field;
+  if (!s || (side !== 'tp' && side !== 'sl')) return;
+  // The ticket's entry: its limit, else its trigger, else (a market order) the last price.
+  const own = (f: string) => o.lines.find((x) => x.shape.style.live === 'draft' && x.shape.style.draft === s.draft && x.shape.style.field === f)?.shape.points[0]?.price;
+  const entry = Number(own('limit') ?? own('trigger') ?? o.last ?? 0);
+  if (!(entry > 0)) return;
+  const say = (px: number | null) => {
+    if (!px) return side.toUpperCase();
+    const d = ((px - entry) / entry) * 100;
+    return `${side.toUpperCase()} ${px.toPrecision(6)} · ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}% ${tl('from the entry')}`;
+  };
+  let y = o.y;
+  let scale: ((y: number) => number) | null = null;
+  let asked = 0;
+  let gone = false;
+  const move = (m: PointerEvent) => {
+    y = o.y + (m.clientY - o.top - o.press);
+    if (scale) return o.show((g) => g && { ...g, y, text: say(scale!(y)) });
+    o.show((g) => g && { ...g, y });
+    const n = ++asked;
+    void o.priceAt(y).then((p) => n === asked && o.show((g) => g && { ...g, text: say(p) }));
+  };
+  // Listened for at once: a finger lifted while the scale is still being asked leaves no band behind.
+  const up = () => {
+    gone = true;
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', up);
+    removeEventListener('pointercancel', up);
+    o.show(null);
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', up);
+  scale = await scaleOf(o.priceAt);
+  if (gone || !scale) return;
+  // The entry's height, from the scale: the band runs from there to the line.
+  const [p0, p1] = [scale(0), scale(100)];
+  o.show({ side, y, from: ((entry - p0) / (p1 - p0)) * 100, text: say(scale(y)) });
 }
 
 /** A take profit or a stop drawn out of the entry line while the pointer is down, set where it is let go.

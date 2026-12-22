@@ -727,10 +727,16 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const liveShape = (id: number) => liveById().get(id);
   /** The price at a height on the chart: the crosshair's when it is there already (the pointer at rest), at
    *  once; else the engine's, a round trip to the worker away. */
+  const priceAtY = (y: number): Promise<number | null> => call('priceAt', { id: sid, y });
+  /** The order system lines' drags (live-drag), loaded the first time one is: one place asks for it. */
+  const liveDragOf = () => import('../trade/live-drag');
   const priceHere = (y: number): Promise<number | null> => {
     const cur = legend()?.cursor;
-    return cur && cur.price > 0 && Math.abs(cur.y - y) < 1 ? Promise.resolve(cur.price) : call('priceAt', { id: sid, y });
+    return cur && cur.price > 0 && Math.abs(cur.y - y) < 1 ? Promise.resolve(cur.price) : priceAtY(y);
   };
+  /** A preview's line held: a ticket's TP or SL gets the band an order's does, as it is dragged (live-drag). */
+  const draftBand = (h: { id: number; y: number }, press: number) =>
+    void liveDragOf().then((m) => void (held && m.dragDraft({ ...h, lines: liveList(), last: price()?.price, press, top: box.getBoundingClientRect().top, priceAt: priceAtY, show: setExitDrag })));
   /** An order's, a position's or a preview's line under the pointer: it moves when held (a position's draws out
    *  a TP or an SL), so the pointer is a hand. */
   const overLiveLine = () => {
@@ -869,7 +875,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     e?.stopPropagation();
     const style = liveShape(h.id)?.style;
     const top = box.getBoundingClientRect().top;
-    if (style) void import('../trade/live-drag').then((m) => m.dragExit({ side, from: h.y, style, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag, done: () => setOverEntry(null), share: askShare(side === 'auto' ? 'tp' : side) }));
+    if (style) void liveDragOf().then((m) => m.dragExit({ side, from: h.y, style, top, priceAt: priceAtY, show: setExitDrag, done: () => setOverEntry(null), share: askShare(side === 'auto' ? 'tp' : side) }));
   };
   /**
    * A finger held still on an order system line picks it up (a phone has no pointer over it before the press):
@@ -877,11 +883,19 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
    * begins on a line pans, as lines cover a phone's small chart. The line is found by its price (live-drag's
    * lineAt): the engine names no line under a finger that is down.
    */
-  const pickUp = (at: { x: number; y: number }) =>
-    void import('../trade/live-drag').then(async (m) => {
-      const priceAt = (y: number) => call('priceAt', { id: sid, y });
-      const lh = await m.lineAt(at.y, liveList(), priceAt);
+  /** `draft`: a finger just down where a preview's line moves a field (the Scale tab's ends, a ticket's TP or SL).
+   *  The engine has not had the press yet: it gets it now, with the line near the finger picked first, so the
+   *  finger drags it at once, as a drawing's handle; with none near, the press pans as ever. */
+  const pickUp = (at: { x: number; y: number }, draft = false) =>
+    void liveDragOf().then(async (m) => {
+      const priceAt = priceAtY;
+      const lh = await m.lineAt(at.y, liveList(), priceAt, draft);
       const ls = lh && liveShape(lh.id)?.style;
+      if (draft && fingers.size === 1) {
+        if (lh) dropHold(), send({ t: 'selected', id: sid, value: (picked = lh.id) });
+        finger('down', at);
+        return lh && draftBand(lh, at.y);
+      }
       if (!lh || !ls || fingers.size !== 1 || holding() === null) return;
       if (ls.live === 'entry') {
         // The hold's crosshair goes: the finger sets a take profit or stop now, and the chart hears no more of it
@@ -1721,7 +1735,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
    */
   async function liveDrag(drawingId: number, at: number | undefined): Promise<void> {
     const style = liveShape(drawingId)?.style;
-    await (await import('../trade/live-drag')).dropLine(style, at);
+    await (await liveDragOf()).dropLine(style, at);
     setLiveShapes({ ...liveShapes() });
   }
 
@@ -2383,10 +2397,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             // The engine drags only a line already picked, so an order's or a preview's is picked as it is
             // pressed (sent before the press itself) and let go again when the button is: no dot stays on it.
             if ((ls?.live === 'order' || ls?.live === 'draft') && lh) send({ t: 'selected', id: sid, value: (picked = lh.id) });
+            if (ls?.live === 'draft' && lh && onLive) draftBand(lh, local(e).y);
             if (ls?.live === 'order' && lh) {
               setGrabbing(true);
               const top = box.getBoundingClientRect().top;
-              void import('../trade/live-drag').then((m) => void (grabbing() && m.dragOrder({ style: ls, from: lh.y, press: local(e).y, top, priceAt: (y) => call('priceAt', { id: sid, y }), show: setExitDrag })));
+              void liveDragOf().then((m) => void (grabbing() && m.dragOrder({ style: ls, from: lh.y, press: local(e).y, top, priceAt: priceAtY, show: setExitDrag })));
             }
             replayPress = local(e);
             holdPointer(e.pointerId);
@@ -2419,6 +2434,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 return;
               }
               if (spent) return;
+              // Preview lines that drag on the chart: the press waits for the one near the finger (pickUp).
+              if (fingers.size === 1 && local(e).x < plotRight() && liveList().some((x) => x.shape.style.field)) return pickUp(local(e), true);
             }
             pointer('down', e);
           }}

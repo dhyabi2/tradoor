@@ -494,6 +494,9 @@ a.om-wallet { text-decoration: none; }
 .om-sc-pos + .om-sc-pos { border-top: 0; padding-top: 0; }
 .om-sc-mode button { white-space: nowrap; }
 .om-sc-gear { font-size: .8125rem; }
+/* Clearing the chart's clicks: a button plain to see, bordered in the bear's colour, its words in the middle. */
+.om-ticket .tb.om-sc-clear { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border: 1px solid color-mix(in oklab, var(--bear) 70%, transparent); border-radius: 3px; color: var(--bear); font-size: .6875rem; }
+.om-sc-clear > span { text-box: trim-both cap alphabetic; white-space: nowrap; }
 .om-sc-gear.on { color: var(--primary); }
 .om-sc-more { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--border); background: var(--surface-2); }
 .om-sc-more select { height: 24px; max-width: 120px; }

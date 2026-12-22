@@ -308,24 +308,27 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const which: Shown = mode() === 'chart' ? 'both' : shown();
     const ls = which ? ladders(which) : [];
     const lines: DraftLine[] = [];
+    // A phone's chart is small: one short tag a ladder, at its near end (how many, its worth, its average), and the
+    // stop's loss; the other lines unnamed, so no stack of tags runs down over the candles.
+    const phone = mobile();
     for (const l of ls) {
       const side = l.buy ? 'Buy' : 'Sell';
       const n = l.rungs.length;
       l.rungs.forEach((r, i) => {
         const end = n > 1 && (i === 0 || i === n - 1);
-        // A phone names only a ladder's two ends: every order's tag stacked would cover its small chart.
-        const label = n === 1 ? `${side} · ${usd(r.usd)} · ${coins(r.size, dec())}` : end || (n <= 12 && !mobile()) ? `${side} ${i + 1}/${n} · ${usd(r.usd)}` : '';
+        const label = phone ? (i > 0 ? '' : n === 1 ? `${side} ${usd(r.usd)}` : `${side} ×${n} ${usd(l.usd)} · avg ${price(l.avg)}`) : n === 1 ? `${side} · ${usd(r.usd)} · ${coins(r.size, dec())}` : end || n <= 12 ? `${side} ${i + 1}/${n} · ${usd(r.usd)}` : '';
         // A chart click's order drags; so do a scaled side's two ends, and a priced side's first and last.
         const field = n === 1 ? `pick:${r.price}` : i === 0 ? `${l.buy ? 'buy' : 'sell'}:near` : i === n - 1 ? `${l.buy ? 'buy' : 'sell'}:far` : undefined;
         // A long ladder's middle orders keep their prices off the axis: stacked there they would push the
         // average's and the stop's off the bottom of the scale. A phone's axis is short: only the ends there.
-        lines.push({ price: r.price, label, tone: l.buy ? 'buy' : 'sell', field, tag: (n <= 7 && !mobile()) || end });
+        lines.push({ price: r.price, label, tone: l.buy ? 'buy' : 'sell', field, tag: (n <= 7 && !phone) || end });
       });
-      if (n > 1 && l.avg > 0) lines.push({ price: l.avg, label: `Avg ${side.toLowerCase()} · ${usd(l.usd)} · ${coins(l.size, dec())}`, tone: 'entry', box: true });
+      if (n > 1 && l.avg > 0) lines.push({ price: l.avg, label: phone ? '' : `Avg ${side.toLowerCase()} · ${usd(l.usd)} · ${coins(l.size, dec())}`, tone: 'entry', box: true, tag: !phone });
       if (l.stop) {
         const lost = l.loss + stopFee(l, VENUE_INFO[a().venue].fee.taker);
         const value = state()?.value ?? 0;
-        lines.push({ price: l.stop, label: `Stop · ${coins(l.size, dec())} · −${usd(lost)}${value > 0 ? ` (${pct(lost / value, false)})` : ''}`, tone: 'sl' });
+        const share = value > 0 ? ` (${pct(lost / value, false)})` : '';
+        lines.push({ price: l.stop, label: phone ? `SL −${usd(lost)}${share}` : `Stop · ${coins(l.size, dec())} · −${usd(lost)}${share}`, tone: 'sl' });
       }
     }
     setDraft(draftKey, { account: a(), coin: props.coin, lines, move });
@@ -485,13 +488,13 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
           </button>
         </div>
         <Show when={mode() === 'chart' && clicked()}>
-          <button class="tb" data-pick="" data-tip="Clear the clicks" onClick={clearChart}>
-            ✕
+          <button class="tb om-sc-clear" data-pick="" data-tip="Clear the clicks" onClick={clearChart}>
+            <span>✕ {tl('Clear')}</span>
           </button>
         </Show>
         <Show when={mode() === 'price' && shown()}>
-          <button class="tb" data-pick="" data-tip="Hide the preview on the chart" onClick={() => setShown(null)}>
-            ✕
+          <button class="tb om-sc-clear" data-pick="" data-tip="Hide the preview on the chart" onClick={() => setShown(null)}>
+            <span>✕ {tl('Hide')}</span>
           </button>
         </Show>
         <span class="spacer" />

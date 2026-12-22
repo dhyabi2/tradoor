@@ -206,7 +206,7 @@ function onKeyDown(e: KeyboardEvent): void {
       return;
     }
   }
-  // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y: undo and redo drawings on the chart in use.
+  // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y: undo and redo drawings, and indicators taken off, on the chart in use.
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
   if (mod && !e.altKey && (k === 'z' || k === 'y') && !overlay() && !isTypingTarget(e.target)) {

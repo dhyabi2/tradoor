@@ -91,6 +91,31 @@ export function withoutLayer(panel: { hidden: string; removed: string; studyStyl
   return { hidden: listed(panel.hidden, layer), removed: listed(panel.removed, layer), studyStyles: dropOwner(panel.studyStyles, layer) };
 }
 
+/** What a chart keeps about its indicators: all an undo of taking them off needs. */
+export interface Indicators {
+  studies: string;
+  hidden: string;
+  removed: string;
+  studyStyles: StudyStyles;
+}
+
+export const indicatorsOf = (panel: Omit<Indicators, 'studyStyles'> & { studyStyles?: StudyStyles }): Indicators => ({ studies: panel.studies, hidden: panel.hidden, removed: panel.removed, studyStyles: { ...panel.studyStyles } });
+
+/**
+ * The change `from` → `to` made on a chart as it is now: what it added comes in, what it
+ * took goes out, and an indicator added or restyled since is left as it is.
+ */
+export function changeIndicators(now: Indicators, from: Indicators, to: Indicators): Indicators {
+  const list = (key: 'studies' | 'hidden' | 'removed'): string => {
+    const [n, f, t] = [splitList(now[key]), splitList(from[key]), splitList(to[key])];
+    return [...t.filter((x) => n.includes(x) || !f.includes(x)), ...n.filter((x) => !t.includes(x) && !f.includes(x))].join(',');
+  };
+  const styles = { ...now.studyStyles };
+  for (const key of Object.keys(from.studyStyles)) if (!(key in to.studyStyles)) delete styles[key];
+  for (const [key, value] of Object.entries(to.studyStyles)) if (!(key in from.studyStyles)) styles[key] ??= value;
+  return { studies: list('studies'), hidden: list('hidden'), removed: list('removed'), studyStyles: styles };
+}
+
 /** A built-in layer back on a chart, and drawn. */
 export function withLayer(panel: { hidden: string; removed: string }, layer: string): { hidden: string; removed: string } {
   return { hidden: unlisted(panel.hidden, layer), removed: unlisted(panel.removed, layer) };

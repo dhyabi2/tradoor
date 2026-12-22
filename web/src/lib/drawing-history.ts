@@ -1,11 +1,12 @@
 /**
- * Undo and redo for one chart's drawings. A step names its drawing through a
+ * Undo and redo for one chart's drawings, and for the indicators taken off it. A step names its drawing through a
  * shared ref rather than an id: a drawing brought back by undo is saved again
  * and gets a new id from the server, and every step about it must follow.
  */
 import type { DrawingPoint } from '../engine/protocol';
 import type { Drawing } from './api';
 import type { Style } from './drawing-style';
+import type { Indicators } from './study-style';
 
 export interface DrawingRef {
   id: number;
@@ -21,7 +22,9 @@ export type Step =
   | { kind: 'create'; ref: DrawingRef; drawing: Drawing }
   | { kind: 'delete'; ref: DrawingRef; drawing: Drawing }
   | { kind: 'change'; ref: DrawingRef; before: DrawingChange; after: DrawingChange }
-  | { kind: 'clear'; items: { ref: DrawingRef; drawing: Drawing }[] };
+  | { kind: 'clear'; items: { ref: DrawingRef; drawing: Drawing }[] }
+  /** `cleared`: taken off in one go with the drawings, the step before; the two are undone together. */
+  | { kind: 'indicators'; before: Indicators; after: Indicators; cleared?: boolean };
 
 const LIMIT = 100;
 
@@ -60,24 +63,32 @@ export class DrawingHistory {
 
   /** Drop every step about a drawing that never made it to the server. */
   forget(ref: DrawingRef): void {
-    const about = (s: Step) => (s.kind === 'clear' ? s.items.some((i) => i.ref === ref) : s.ref === ref);
+    const about = (s: Step) => (s.kind === 'indicators' ? false : s.kind === 'clear' ? s.items.some((i) => i.ref === ref) : s.ref === ref);
     this.done = this.done.filter((s) => !about(s));
     this.undone = this.undone.filter((s) => !about(s));
     this.changed();
   }
 
-  takeUndo(): Step | undefined {
-    const step = this.done.pop();
-    if (step) this.undone.push(step);
-    this.changed();
-    return step;
+  /** The steps one undo takes back, newest first: one, or the two of a clear of both. */
+  takeUndo(): Step[] {
+    return this.take(this.done, this.undone, (step, next) => step.kind === 'indicators' && step.cleared === true && next.kind === 'clear');
   }
 
-  takeRedo(): Step | undefined {
-    const step = this.undone.pop();
-    if (step) this.done.push(step);
+  takeRedo(): Step[] {
+    return this.take(this.undone, this.done, (step, next) => step.kind === 'clear' && next.kind === 'indicators' && next.cleared === true);
+  }
+
+  private take(from: Step[], to: Step[], together: (step: Step, next: Step) => boolean): Step[] {
+    const steps = from.splice(-1);
+    const next = from.at(-1);
+    if (steps[0] && next && together(steps[0], next)) steps.push(from.pop()!);
+    to.push(...steps);
     this.changed();
-    return step;
+    return steps;
+  }
+
+  get last(): Step | undefined {
+    return this.done.at(-1);
   }
 
   get canUndo(): boolean {
@@ -88,9 +99,11 @@ export class DrawingHistory {
     return this.undone.length > 0;
   }
 
+  /** Another market's drawings: the steps about these go, those about the chart's indicators stay. */
   reset(): void {
-    this.done = [];
-    this.undone = [];
+    const stays = (s: Step) => s.kind === 'indicators';
+    this.done = this.done.filter(stays);
+    this.undone = this.undone.filter(stays);
     this.refs.clear();
     this.changed();
   }

@@ -45,7 +45,7 @@ import { VenueTag } from '../lib/exchanges';
 import { WatchlistToggle } from '../components/WatchlistToggle';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
-import { dropOwner, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
+import { changeIndicators, dropOwner, indicatorsOf, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
 import { serializeTpo, tpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { publishStudies } from '../lib/chart-studies';
@@ -1610,6 +1610,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           forgetCleared();
         } else void clearDrawings(false);
         break;
+      case 'indicators':
+        patchPanel(id, back ? changeIndicators(indicatorsOf(props.panel), step.after, step.before) : changeIndicators(indicatorsOf(props.panel), step.before, step.after));
+        break;
     }
   }
 
@@ -1632,14 +1635,14 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   };
 
   const undo = () => {
-    const step = history.takeUndo();
-    if (step) replay(step, true);
-    return step !== undefined;
+    const steps = history.takeUndo();
+    for (const step of steps) replay(step, true);
+    return steps.length > 0;
   };
   const redo = () => {
-    const step = history.takeRedo();
-    if (step) replay(step, false);
-    return step !== undefined;
+    const steps = history.takeRedo();
+    for (const step of steps) replay(step, false);
+    return steps.length > 0;
   };
 
   const selectedDrawing = () => {
@@ -1856,17 +1859,24 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     if (studyEditing()?.id === layer) setStudyEditing(null);
   };
 
-  /** Every indicator and layer off this chart, put back as they were from the notice. */
-  const clearIndicators = () => {
+  /** Take indicators off as one step that Undo brings back, with their settings. */
+  const takeOff = (remove: () => void, cleared = false): Step => {
+    const before = indicatorsOf(props.panel);
+    batch(remove);
+    const step: Step = { kind: 'indicators', before, after: indicatorsOf(props.panel), cleared };
+    if (step.after.studies !== before.studies || step.after.removed !== before.removed) history.record(step);
+    return step;
+  };
+
+  /** Every indicator and layer off this chart, put back as they were from the notice or Undo. `withDrawings`: its drawings went just before, and come back with them. */
+  const clearIndicators = (withDrawings = false) => {
     const n = layers().length + studyCount();
     if (n === 0) return;
-    const { studies, hidden, removed, studyStyles } = props.panel;
-    const was = { studies, hidden, removed, studyStyles: JSON.parse(JSON.stringify(studyStyles)) as typeof studyStyles };
-    batch(() => {
+    const step = takeOff(() => {
       for (const layer of layers()) removeLayer(layer.id);
-      for (const study of splitList(studies)) removeStudy(study);
-    });
-    toast({ tone: 'info', title: tlf('{0} indicators removed from this chart', n), body: tl('Tap here to bring them back'), action: () => patchPanel(id, was) }, 8_000);
+      for (const study of splitList(props.panel.studies)) removeStudy(study);
+    }, withDrawings);
+    toast({ tone: 'info', title: tlf('{0} indicators removed from this chart', n), body: tl('Tap here to bring them back'), action: () => void (history.last === step ? undo() : replay(step, true)) }, 8_000);
   };
 
   const editStudy = (study: string) => setStudyEditing({ panelId: id, id: study });
@@ -1924,7 +1934,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     if (group === 'stoch' && apart) return { tip: "Stoch RSI up, into RSI's pane", icon: 'up', move: () => patchPanel(id, { pctApart: false }) };
     return undefined;
   };
-  const removePane = (group: string) => batch(() => paneStudies(group).forEach((s) => removeStudy(s.id)));
+  const removePane = (group: string) => takeOff(() => paneStudies(group).forEach((s) => removeStudy(s.id)));
 
   /** Each pane's share of the height as saved, in the saved order with any pane since after it: the engine's own defaults (3 and 1) where none is, or where a maximize left a 0. */
   const savedWeights = () => {
@@ -1975,7 +1985,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       locked={chartView().lockIndicators}
       onToggle={() => toggleLayer(s.id)}
       // The strategy tester's rows: taken off by the tester, set in it.
-      onRemove={() => (s.id === 'bt' ? patchTester(btKit()!.OFF) : s.id === 'bt-trades' ? patchTester({ draw: false }) : removeStudy(s.id))}
+      onRemove={() => (s.id === 'bt' ? patchTester(btKit()!.OFF) : s.id === 'bt-trades' ? patchTester({ draw: false }) : takeOff(() => removeStudy(s.id)))}
       onSettings={() => (s.id.startsWith('bt') ? patchTester({ open: true, tab: 'strategy' }) : editStudy(s.id))}
       // VWAP levels are read off their labels: two dozen figures would fill the row.
       values={s.hidden || !shows(LEGEND.values) || s.id.startsWith('vwaplevels') ? [] : s.lines.filter((line) => !plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1)).off).map((line) => ({ color: line.color, text: () => legend()?.values[line.id] ?? '—' }))}
@@ -2782,7 +2792,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               </Show>
             </div>
             <Show when={!props.panel.legendShut}>
-              <For each={layers()}>{(layer) => <LayerRow label={named(layerLabel(layer.id, layer.label))} off={hidden().has(layer.id) || chartView().hideIndicators} locked={chartView().lockIndicators} onToggle={() => toggleLayer(layer.id)} onRemove={() => removeLayer(layer.id)} onSettings={() => editStudy(layer.id)} />}</For>
+              <For each={layers()}>{(layer) => <LayerRow label={named(layerLabel(layer.id, layer.label))} off={hidden().has(layer.id) || chartView().hideIndicators} locked={chartView().lockIndicators} onToggle={() => toggleLayer(layer.id)} onRemove={() => takeOff(() => removeLayer(layer.id))} onSettings={() => editStudy(layer.id)} />}</For>
             </Show>
             <For each={props.panel.legendShut ? [] : topStudies()}>{(s) => studyRow(s)}</For>
             {/* The list's own handle, under it: folded, the count is all that

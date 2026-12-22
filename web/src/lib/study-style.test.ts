@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { dropOwner, numberOf, plotStyle, readStyles, renameOwner, replaceStudy, serializeStyles, withLayer, withNumber, withoutLayer, withPlot } from './study-style.ts';
+import { changeIndicators, dropOwner, numberOf, plotStyle, readStyles, renameOwner, replaceStudy, serializeStyles, withLayer, withNumber, withoutLayer, withPlot } from './study-style.ts';
 
 Deno.test('a removed layer stays undrawn and comes back drawn, its settings gone', () => {
   const chart = { hidden: 'ema200,rsi:14', removed: '', studyStyles: { 'ribbon/fast': '9', 'ema200/length': '100' } };
@@ -57,4 +57,16 @@ Deno.test('a stored chart keeps only what can be a style', () => {
 Deno.test('a Frost Script keeps its style when the chart is read back', () => {
   const styles = { 'fx-k3j9x2m0q7pa:50/p0': ',3,,1', 'fx-k3j9x2m0q7pa:20:1:4294967295:1767225600000/p1': '#ff0000,2,,' };
   assertEquals(readStyles(styles), styles);
+});
+
+Deno.test('indicators taken off come back where they were, beside any added since', () => {
+  const before = { studies: 'rsi,ema:50,macd', hidden: 'ema:50', removed: '', studyStyles: { 'rsi/rsi': '#ff0000,,' } };
+  const after = { studies: '', hidden: 'ribbon', removed: 'ribbon', studyStyles: {} };
+  assertEquals(changeIndicators(after, after, before), before);
+  assertEquals(changeIndicators(before, before, after), after, 'and off again');
+  const since = { ...after, studies: 'cvd', studyStyles: { 'cvd/cvd': '#00ff00,,' } };
+  assertEquals(changeIndicators(since, after, before), { studies: 'rsi,ema:50,macd,cvd', hidden: 'ema:50', removed: '', studyStyles: { 'cvd/cvd': '#00ff00,,', 'rsi/rsi': '#ff0000,,' } });
+  // One of the three taken off, another taken off since: only the first comes back.
+  const one = { ...before, studies: 'rsi,macd', hidden: '' };
+  assertEquals(changeIndicators({ ...one, studies: 'macd' }, one, before).studies, 'ema:50,macd');
 });

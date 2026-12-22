@@ -369,7 +369,7 @@ function DeleteButton(props: { rail: object; target: () => ChartController | und
   const run = (drawings: boolean, indicators: boolean) => {
     setFlyout(null);
     if (drawings) props.target()?.clearDrawings();
-    if (indicators) props.target()?.clearIndicators();
+    if (indicators) props.target()?.clearIndicators(drawings);
   };
   const show = () => {
     if (open()) return setFlyout(null);

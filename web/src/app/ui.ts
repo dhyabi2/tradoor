@@ -35,7 +35,7 @@ export interface ChartController {
   tool(kind: string): void;
   resetView(): void;
   showRange(days: number | null): void;
-  /** Undo or redo the last drawing change; false when there was none. */
+  /** Undo or redo the last change to the drawings, or indicators taken off; false when there was none. */
   undo(): boolean;
   redo(): boolean;
   /** Copy a picture of the chart, or save the file instead. */
@@ -54,7 +54,7 @@ export interface ChartController {
   restoreCleared(): void;
   /** The indicators and built-in layers in the chart's legend, and taking them all off it. */
   indicatorCount(): number;
-  clearIndicators(): void;
+  clearIndicators(withDrawings?: boolean): void;
   /** The chart's id, and its drawings for the layers panel: each one shown,
    *  restyled (hidden, grouped), copied or deleted from there. */
   id: string;

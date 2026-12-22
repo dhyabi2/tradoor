@@ -30,7 +30,7 @@ import { readStyles } from '../lib/study-style';
 import { detached, holdDetached, setPanelMarket } from '../workspace/store';
 import { isChartTimeframe, isTradeBars, tfMs } from '../lib/timeframes';
 import { asJournal, candleOf, coinOf, coins, marked, percent, price as fmt, REASON_LABEL, shapes, isTrainingMarket, symbolOfMarket, TRAINING_MARKETS, trainingApi, usd, type History } from './model';
-import { tl } from '../lib/i18n';
+import { tl, tlf } from '../lib/i18n';
 import { createSheet, SIDE_QUERY } from '../workspace/sheet';
 import { priceDecimals } from '../lib/format';
 
@@ -513,7 +513,7 @@ function Statistics(props: { history: History | null; onRun: (run: number) => vo
     ['Best', money(s().best), 'bull'],
     ['Worst', money(s().worst), 'bear'],
     ['Max drawdown', money(-s().maxDrawdown), 'bear'],
-    ['Streak', s().streak ? `${s().streak} ${s().streakKind === 'win' ? 'wins' : 'losses'}` : '—'],
+    ['Streak', s().streak ? tlf(s().streakKind === 'win' ? '{0} wins' : '{0} losses', s().streak) : '—'],
     ['Avg hold', s().avgHoldHours === null ? '—' : s().avgHoldHours! < 1 ? `${Math.round(s().avgHoldHours! * 60)} min` : `${s().avgHoldHours!.toFixed(1)} h`],
     ['Fees paid', money(-fees()), 'bear'],
     ['Funding', money(funding())],
@@ -554,7 +554,7 @@ function Statistics(props: { history: History | null; onRun: (run: number) => vo
           <For each={cards()}>
             {([label, v, tone]) => (
               <div class="tr-card">
-                <span class="dim">{label}</span>
+                <span class="dim">{tl(label)}</span>
                 <b class={tone ?? ''}>{v}</b>
               </div>
             )}
@@ -570,7 +570,7 @@ function Statistics(props: { history: History | null; onRun: (run: number) => vo
               <table class="jr-table num">
                 <thead>
                   <tr>
-                    <th>{title}</th>
+                    <th>{tl(title)}</th>
                     <th>{tl('Trades')}</th>
                     <th>{tl('Win rate')}</th>
                     <th>{tl('Net')}</th>

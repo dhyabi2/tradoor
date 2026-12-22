@@ -103,7 +103,7 @@ export function StrategyTester(props: TesterProps) {
   const next = () => {
     const r = ok();
     if (!r || r.next === 0) return null;
-    const at = Number.isFinite(r.nextLimit) && r.next !== 2 ? ` · limit ${r.nextLimit.toFixed(props.precision)}` : '';
+    const at = Number.isFinite(r.nextLimit) && r.next !== 2 ? ` · ${tlf('limit {0}', r.nextLimit.toFixed(props.precision))}` : '';
     return r.next === 1 ? tlf('Next open: long{0}', at) : r.next === -1 ? tlf('Next open: short{0}', at) : tl('Next open: exit');
   };
 
@@ -185,7 +185,7 @@ export function StrategyTester(props: TesterProps) {
           </Match>
           <Match when={!ok()}>
             <p class="bt-empty">
-              <Show when={failed()} fallback={props.result === null ? 'Working it out on the chart’s bars…' : 'No result yet.'}>
+              <Show when={failed()} fallback={tl(props.result === null ? 'Working it out on the chart’s bars…' : 'No result yet.')}>
                 {(f) => (
                   <>
                     {tl('The strategy does not run:')} {f().line > 0 ? tlf('line {0}, column {1}: ', f().line, f().col) : ''}
@@ -246,20 +246,20 @@ function Figures(props: { s: Stats }) {
   return (
     <div class="bt-figs">
       <Figure label="Net profit" value={money(s().net)} sub={pct(s().netPct)} tone={tone(s().net)} />
-      <Figure label="Buy and hold" value={pct(s().buyHoldPct)} sub="the coin itself" tone={tone(s().buyHoldPct)} tip="What holding the coin from the first bar to the last made" />
-      <Figure label="Max drawdown" value={pct(-s().maxDdPct)} sub={`${money(-s().maxDd)} · longest ${span(s().ddLongest)}`} tone="bear" tip="The deepest fall of the equity from a high, and the longest it stayed under one" />
+      <Figure label="Buy and hold" value={pct(s().buyHoldPct)} sub={tl('the coin itself')} tone={tone(s().buyHoldPct)} tip="What holding the coin from the first bar to the last made" />
+      <Figure label="Max drawdown" value={pct(-s().maxDdPct)} sub={tlf('{0} · longest {1}', money(-s().maxDd), span(s().ddLongest))} tone="bear" tip="The deepest fall of the equity from a high, and the longest it stayed under one" />
       <Figure label="Profit factor" value={ratio(s().profitFactor)} sub={`${money(s().grossProfit)} / ${money(-s().grossLoss)}`} tip="What the winners made over what the losers lost: above 1 made money" />
-      <Figure label="Win rate" value={pct(s().winRate, false)} sub={`${s().wins} won · ${s().losses} lost`} />
-      <Figure label="Expectancy" value={money(s().expectancy)} sub={`${pct(s().expectancyPct)} a trade${Number.isFinite(s().avgR) ? ` · ${ratio(s().avgR)}R` : ''}`} tone={tone(s().expectancy)} tip="What a trade made on average, after its costs" />
+      <Figure label="Win rate" value={pct(s().winRate, false)} sub={tlf('{0} won · {1} lost', s().wins, s().losses)} />
+      <Figure label="Expectancy" value={money(s().expectancy)} sub={`${tlf('{0} a trade', pct(s().expectancyPct))}${Number.isFinite(s().avgR) ? ` · ${ratio(s().avgR)}R` : ''}`} tone={tone(s().expectancy)} tip="What a trade made on average, after its costs" />
       <Figure label="Sharpe" value={ratio(s().sharpe)} sub={`Sortino ${ratio(s().sortino)}`} tip="The equity's daily return over its spread, a year of 365 days; Sortino counts only the falls" />
-      <Figure label="CAGR" value={pct(s().cagr)} sub={`recovery ${ratio(s().recovery)}`} tone={tone(s().cagr)} tip="The yearly growth the result comes to; recovery is the net profit over the deepest drawdown" />
-      <Figure label="Trades" value={String(s().trades)} sub={`${s().longs} long ${pct(s().longWinRate, false)} · ${s().shorts} short ${pct(s().shortWinRate, false)}`} tip="Closed longs and shorts, and how many of each won" />
-      <Figure label="Avg win / loss" value={`${money(s().avgWin)} / ${money(s().avgLoss)}`} sub={`payoff ${ratio(s().payoff)}`} />
-      <Figure label="Largest" value={`${money(s().largestWin)} / ${money(s().largestLoss)}`} sub={`streaks ${s().winStreak} won · ${s().lossStreak} lost`} />
-      <Figure label="In the market" value={pct(s().exposure, false)} sub={`${ratio(s().avgBars, 1)} bars a trade`} />
-      <Figure label="Costs" value={money(-s().fees - s().funding)} sub={`fees ${money(-s().fees)} · funding ${money(-s().funding)}`} tone="bear" tip="Fees paid, and funding paid (or taken where it was positive for the position)" />
+      <Figure label="CAGR" value={pct(s().cagr)} sub={tlf('recovery {0}', ratio(s().recovery))} tone={tone(s().cagr)} tip="The yearly growth the result comes to; recovery is the net profit over the deepest drawdown" />
+      <Figure label="Trades" value={String(s().trades)} sub={tlf('{0} long {1} · {2} short {3}', s().longs, pct(s().longWinRate, false), s().shorts, pct(s().shortWinRate, false))} tip="Closed longs and shorts, and how many of each won" />
+      <Figure label="Avg win / loss" value={`${money(s().avgWin)} / ${money(s().avgLoss)}`} sub={tlf('payoff {0}', ratio(s().payoff))} />
+      <Figure label="Largest" value={`${money(s().largestWin)} / ${money(s().largestLoss)}`} sub={tlf('streaks {0} won · {1} lost', s().winStreak, s().lossStreak)} />
+      <Figure label="In the market" value={pct(s().exposure, false)} sub={tlf('{0} bars a trade', ratio(s().avgBars, 1))} />
+      <Figure label="Costs" value={money(-s().fees - s().funding)} sub={tlf('fees {0} · funding {1}', money(-s().fees), money(-s().funding))} tone="bear" tip="Fees paid, and funding paid (or taken where it was positive for the position)" />
       <Show when={s().liquidations > 0}>
-        <Figure label="Liquidated" value={String(s().liquidations)} sub="the whole margin lost each time" tone="bear" />
+        <Figure label="Liquidated" value={String(s().liquidations)} sub={tl('the whole margin lost each time')} tone="bear" />
       </Show>
     </div>
   );

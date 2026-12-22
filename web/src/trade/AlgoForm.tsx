@@ -303,7 +303,7 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
           {tlf('{0} sell', tl(ALGO_KINDS.find((k) => k.id === props.kind)!.label))}
         </button>
       </div>
-      <Show when={last()}>{(l) => <p class={`om-note ${l().ok ? 'dim' : 'warn'}`}>{l().ok ? '✓' : '▲'} {l().text}</p>}</Show>
+      <Show when={last()}>{(l) => <p class={`om-note ${l().ok ? 'dim' : 'warn'}`}>{l().ok ? '✓' : '▲'} {tl(l().text)}</p>}</Show>
       <AlgoList account={props.account} coin={props.coin} szDecimals={props.szDecimals} />
     </>
   );

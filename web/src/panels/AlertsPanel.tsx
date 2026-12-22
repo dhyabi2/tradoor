@@ -241,14 +241,14 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     f().catch(failed(what));
   };
   const triggered = (n: number) => tlf(n === 1 ? '{0} triggered alert' : '{0} triggered alerts', n);
-  const entries = (n: number) => `${n} log ${n === 1 ? 'entry' : 'entries'}`;
+  const entries = (n: number) => tlf(n === 1 ? '{0} log entry' : '{0} log entries', n);
   const restartTriggered = run(restartAllAlerts, 'Alerts not restarted');
   const deleteTriggered = () => {
     if (confirm(tlf('Delete {0}?', triggered(stopped())))) run(() => clearAlerts('stopped'), 'Alerts not deleted')();
     else setMenu(false);
   };
   const clearLog = () => {
-    if (confirm(`Clear ${entries(alertState.log.length)}?`)) run(clearAlertLog, 'Log not cleared')();
+    if (confirm(tlf('Clear {0}?', entries(alertState.log.length)))) run(clearAlertLog, 'Log not cleared')();
     else setMenu(false);
   };
 
@@ -299,7 +299,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
         <Show when={tab() === 'alerts'}>
           <button
             class="iconbtn"
-            data-tip={tlf('Sort: {0}', SORTS.find((s) => s.value === props.panel.sort)?.label)}
+            data-tip={tlf('Sort: {0}', tl(SORTS.find((s) => s.value === props.panel.sort)?.label))}
             onClick={() => patchPanel(id, { sort: SORTS[(SORTS.findIndex((s) => s.value === props.panel.sort) + 1) % SORTS.length]!.value })}
           >
             <Icon name="sort" size={13} />

@@ -52,7 +52,8 @@ import { publishStudies } from '../lib/chart-studies';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
 import { keyLabel } from '../lib/keys';
 import { toast } from '../lib/toasts';
-import { tfLabel, tfMs, tfName } from '../lib/timeframes';
+import { tfLabel, tfMs } from '../lib/timeframes';
+import { tfSay } from '../lib/timeframe-say';
 import { collapseFills } from '../lib/fill-marks';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, timeframeOf, toggleMaximized } from '../workspace/store';
@@ -2111,18 +2112,18 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         <Show when={props.training || !mobile()}>
         <For each={doc.timeframes}>
           {(tf) => (
-            <button class="tb num tf-fav" classList={{ on: timeframe() === tf }} data-tip={tfName(tf)} onClick={() => setPanelTimeframe(id, tf)}>
+            <button class="tb num tf-fav" classList={{ on: timeframe() === tf }} data-tip={tfSay(tf)} onClick={() => setPanelTimeframe(id, tf)}>
               {tfLabel(tf)}
             </button>
           )}
         </For>
         <Show when={!doc.timeframes.includes(timeframe())}>
-          <button class="tb num on tf-fav" data-tip={tfName(timeframe())}>
+          <button class="tb num on tf-fav" data-tip={tfSay(timeframe())}>
             {tfLabel(timeframe())}
           </button>
         </Show>
         {/* A narrow chart folds the buttons into the timeframe shown, which opens them all (styles.css). */}
-        <button class="tb num on tf-now" data-tip={tlf('{0} — every timeframe', tfName(timeframe()))} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
+        <button class="tb num on tf-now" data-tip={tlf('{0} — every timeframe', tfSay(timeframe()))} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
           {tfLabel(timeframe())}
           <Icon name="chevron" size={10} />
         </button>
@@ -3230,7 +3231,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                   <Icon name="chevron" size={10} />
                 </button>
                 <WatchlistToggle market={market()} />
-                <button class="tb num on tf-now" aria-label={tlf('{0} — every timeframe', tfName(timeframe()))} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
+                <button class="tb num on tf-now" aria-label={tlf('{0} — every timeframe', tfSay(timeframe()))} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openTfMenu(e.currentTarget)}>
                   <span>{tfLabel(timeframe())}</span>
                   <Icon name="chevron" size={10} />
                 </button>

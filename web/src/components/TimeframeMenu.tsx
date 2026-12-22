@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from 'solid-js';
 import { Icon } from '../lib/icons';
-import { allTimeframes, TIMEFRAMES, tfGroup, tfLabel, tfName } from '../lib/timeframes';
+import { allTimeframes, TIMEFRAMES, tfGroup, tfLabel } from '../lib/timeframes';
+import { tfSay } from '../lib/timeframe-say';
 import { timeframeError, UNITS } from '../lib/timeframe-input';
 import { customTimeframesOf, MAX_CUSTOM_TIMEFRAMES } from '../workspace/model';
 import { doc, toggleFavoriteTimeframe, update } from '../workspace/store';
@@ -13,9 +14,9 @@ function tip(tf: string): string {
   const n = Number.parseInt(tf, 10);
   if (tf.endsWith('T')) return tlf('A bar every {0} trades — a day back on BTC, ETH, SOL and gold (Binance futures), elsewhere from when the chart opens', n.toLocaleString('en'));
   if (tf.endsWith('R')) return tlf('A bar each {0} price steps of range — a day back on BTC, ETH, SOL and gold (Binance futures), elsewhere from when the chart opens', n.toLocaleString('en'));
-  if (!built) return tlf('{0} — custom', tfName(tf));
-  if (tfGroup(tf) === 0) return tlf('{0} — built from live trades', built.name);
-  return built.live ? built.name : tlf('{0} — folded from shorter bars; closed bars only', built.name);
+  if (!built) return tlf('{0} — custom', tfSay(tf));
+  if (tfGroup(tf) === 0) return tlf('{0} — built from live trades', tfSay(tf));
+  return built.live ? tfSay(tf) : tlf('{0} — folded from shorter bars; closed bars only', tfSay(tf));
 }
 
 /** A timeframe of the reader's own into every chart's menu, or out of it and the bar. */
@@ -104,14 +105,14 @@ export function TimeframeMenu(props: { current: string; up: boolean; pinned?: bo
                         class="fav"
                         classList={{ on: favorite() }}
                         aria-pressed={favorite()}
-                        aria-label={tlf('Favourite: {0}', tfName(tf))}
+                        aria-label={tlf('Favourite: {0}', tfSay(tf))}
                         data-tip={favorite() ? 'In the bar — click to take it out' : 'Add to the bar'}
                         onClick={() => toggleFavoriteTimeframe(tf)}
                       >
                         <Icon name="star" size={9} stroke={2} fill={favorite()} />
                       </button>
                       <Show when={!built}>
-                        <button class="fav drop" aria-label={tlf('Remove {0}', tfName(tf))} data-tip="Remove from the list" onClick={() => setCustomTimeframe(tf, false)}>
+                        <button class="fav drop" aria-label={tlf('Remove {0}', tfSay(tf))} data-tip="Remove from the list" onClick={() => setCustomTimeframe(tf, false)}>
                           <Icon name="close" size={8} stroke={2.4} />
                         </button>
                       </Show>
@@ -137,7 +138,7 @@ export function TimeframeMenu(props: { current: string; up: boolean; pinned?: bo
             <Icon name="plus" size={10} stroke={2.4} />
             {tl('Add')}
           </button>
-          <Show when={error()}>{(why) => <span class="why">{why()}</span>}</Show>
+          <Show when={error()}>{(why) => <span class="why">{tlf(why().replace(/^\d+(?=[mhD]:)/, '{0}'), parseInt(why()))}</span>}</Show>
         </form>
       </Show>
     </div>

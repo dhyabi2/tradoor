@@ -11,7 +11,7 @@ import { readPref, writePref } from './prefs';
 import { symbolOf } from './markets';
 import { toast } from './toasts';
 import { openPattern, signalPattern, touchPattern, type Openable } from './patterns';
-import { tlf } from './i18n';
+import { tl, tlf } from './i18n';
 
 const POLL_MS = 60_000;
 const SEEN_KEY = 'signals-told';
@@ -38,8 +38,8 @@ function newsOf(state: SignalsState): News[] {
     const way = s.side === 'bear' ? 'bearish' : 'bullish';
     out.push({
       key: `${s.id}:${turned ? 'turned' : 'seen'}`,
-      title: `${strong ? '⭐ ' : ''}${symbolOf(s.market)} ${s.timeframe.toUpperCase()} — ${way} three drives ${turned ? 'turned' : 'forming'}`,
-      body: `Score ${s.score}${s.deltaDivergence ? ' · Δ divergence' : ''}${s.divergence ? ' · RSI divergence' : ''} — open it on the chart`,
+      title: `${strong ? '⭐ ' : ''}${symbolOf(s.market)} ${s.timeframe.toUpperCase()} — ${tl(`${way} three drives ${turned ? 'turned' : 'forming'}`)}`,
+      body: `${tlf('Score {0}', s.score)}${s.deltaDivergence ? ` · ${tl('Δ divergence')}` : ''}${s.divergence ? ` · ${tl('RSI divergence')}` : ''} — ${tl('open it on the chart')}`,
       bull: s.side === 'bull',
       open: signalPattern(s),
     });
@@ -47,7 +47,7 @@ function newsOf(state: SignalsState): News[] {
   for (const t of state.touches) {
     out.push({
       key: `${t.market}@${t.touchedAt}`,
-      title: `${symbolOf(t.market)} 4H — price at the line, ${t.side === 'bear' ? 'bearish' : 'bullish'}`,
+      title: `${symbolOf(t.market)} 4H — ${tl(t.side === 'bear' ? 'price at the line, bearish' : 'price at the line, bullish')}`,
       body: 'A third drive as it happens, not yet confirmed — open it on the chart',
       bull: t.side === 'bull',
       open: touchPattern(t),

@@ -380,7 +380,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     if (!f || !both) return;
     const { trades: t, profile } = both;
     setState(f.state.book);
-    if (f.state.book === 'none') return message(ctx, c, w, h, 'An index has no order book.');
+    if (f.state.book === 'none') return message(ctx, c, w, h, tl('An index has no order book.'));
     const tick = f.tick();
     if (!f.book.synced || tick === 0) {
       const venue = f.venue ? exchangeOfVenue(f.venue).name : 'the exchange';
@@ -824,7 +824,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
           <For each={MIN_USD}>
             {(v) => (
               <option value={v} selected={props.panel.minUsd === v}>
-                {minLabel(v)}
+                {v === 0 ? tl('All sizes') : minLabel(v)}
               </option>
             )}
           </For>

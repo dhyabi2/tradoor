@@ -93,9 +93,9 @@ export const TOOLS: { kind: string; icon: IconName; title: string }[] = [
 /** The tool's name with its shortcut: `Trendline (Alt+T) — click the two ends…`. */
 const toolTip = (t: { kind: string; title: string }): string => {
   const key = toolKey(t.kind);
-  if (!key) return t.title;
-  const [name, ...rest] = t.title.split(' — ');
-  return [`${name} (${key})`, ...rest].join(' — ');
+  const said = tl(t.title);
+  // Where the name ends: a dash, or the colon some languages write instead.
+  return key ? said.replace(/ — |——|\s?: /, (end) => ` (${key})${end}`) : said;
 };
 
 /** The tools in groups, for the rail's buttons and a phone's sheet (DrawingSheet). */
@@ -431,7 +431,7 @@ function RailGroup(props: { rail: object; group: { name: string; kinds: string[]
       <button
         classList={{ on: props.group.kinds.includes(armedTool()) }}
         disabled={props.offline() !== null}
-        data-tip={props.offline() ? tlf('{0} — unavailable: drawings are saved on the tradoor server ({1})', toolName(kind()), props.offline()) : toolTip(tool())}
+        data-tip={props.offline() ? tlf('{0} — unavailable: drawings are saved on the tradoor server ({1})', tl(toolName(kind())), props.offline()) : toolTip(tool())}
         onClick={() => setArmedTool(armedTool() === kind() ? '' : kind())}
       >
         <Icon name={tool().icon} />

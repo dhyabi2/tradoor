@@ -376,7 +376,7 @@ function RuleSetEditor(props: { verb: string; buying: boolean; set: RuleSet; opt
             + {props.set.list.length === 0 ? (props.optional ? tl('Add a rule') : tl('Add a condition')) : tl('Another condition')}
           </button>
         </Show>
-        <span class="dim bt-sentence">{props.set.list.length === 0 ? (props.optional ? '' : tl('Never: add a condition')) : tlf('{0} when {1}.', props.verb, sentence())}</span>
+        <span class="dim bt-sentence">{props.set.list.length === 0 ? (props.optional ? '' : tl('Never: add a condition')) : tlf('{0} when {1}.', tl(props.verb), sentence())}</span>
       </div>
     </div>
   );
@@ -470,8 +470,8 @@ function ExitChoice(props: { label: string; value: ExitSetting; presets: { value
       </div>
       <Show when={showCustom()}>
         <span class="bt-custom">
-          <select value={props.value.kind} aria-label={tlf('{0}: measured in', props.label)} onChange={(e) => props.onChange({ ...props.value, kind: e.currentTarget.value })}>
-            <For each={props.kinds}>{([v, l]) => <option value={v}>{l}</option>}</For>
+          <select value={props.value.kind} aria-label={tlf('{0}: measured in', tl(props.label))} onChange={(e) => props.onChange({ ...props.value, kind: e.currentTarget.value })}>
+            <For each={props.kinds}>{([v, l]) => <option value={v}>{tl(l)}</option>}</For>
           </select>
           <Show when={props.value.kind !== 'none'}>
             <Num value={props.value.v} min={0} max={10000} label={tl(props.label)} onChange={(v) => props.onChange({ ...props.value, v })} />
@@ -600,11 +600,11 @@ function Realism(props: TesterProps & { set(p: Partial<BacktestSettings>): void 
   const fees = () => (s().autoFees ? venueFees(props.market) : [s().taker, s().maker]);
   const summary = () =>
     [
-      `fees ${fees()[0]}% / ${fees()[1]}%`,
-      `slippage ${s().slippage}%`,
-      s().fill === 'close' ? 'filled at the close' : 'filled at the next open',
-      isPerp(props.market) ? (s().funding ? 'funding paid' : 'no funding') : null,
-      s().magnify ? 'checked inside bars' : null,
+      tlf('fees {0}% / {1}%', ...fees()),
+      tlf('slippage {0}%', s().slippage),
+      tl(s().fill === 'close' ? 'filled at the close' : 'filled at the next open'),
+      isPerp(props.market) ? tl(s().funding ? 'funding paid' : 'no funding') : null,
+      s().magnify ? tl('checked inside bars') : null,
     ]
       .filter(Boolean)
       .join(' · ');
@@ -797,7 +797,7 @@ function CodeEditor(props: TesterProps) {
             const p = mendPaste(e.currentTarget.value);
             if (p.mended) {
               e.currentTarget.value = p.text;
-              setMended({ text: p.text, changes: ['line breaks put back: the copy had lost them'], left: [] });
+              setMended({ text: p.text, changes: [tl('line breaks put back: the copy had lost them')], left: [] });
               type(p.text);
               return;
             }

@@ -608,7 +608,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
             <Bars ladders={h().ls} />
             <Show
               when={!problem()}
-              fallback={<div class="om-sc-block">{problem()}</div>}
+              fallback={<div class="om-sc-block">{tl(problem()!)}</div>}
             >
               <div class="om-sc-tiles num" classList={{ two: spot() }}>
                 <div>
@@ -652,7 +652,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
         </button>
       </Show>
 
-      <Show when={note()}>{(n) => <p class="om-note" classList={{ warn: !n().ok }}>{n().text}</p>}</Show>
+      <Show when={note()}>{(n) => <p class="om-note" classList={{ warn: !n().ok }}>{tl(n().text)}</p>}</Show>
 
       <Show when={position()}>
         {(p) => (

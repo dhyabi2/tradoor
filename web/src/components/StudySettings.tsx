@@ -338,10 +338,10 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
             </Show>
             <span class="spacer" />
             <Show when={!r().onlyToggle}>
-              <ColorField value={color()} onChange={(c) => set({ color: c })} title={tlf('{0} colour', r().label)} />
+              <ColorField value={color()} onChange={(c) => set({ color: c })} title={tlf('{0} colour', tl(r().label))} />
               <Show when={!r().noWidth}>
                 <Show when={!r().noPattern}>
-                  <select class="dinput dpattern" aria-label={tlf('{0} line style', r().label)} onChange={(e) => set({ pattern: e.currentTarget.value })}>
+                  <select class="dinput dpattern" aria-label={tlf('{0} line style', tl(r().label))} onChange={(e) => set({ pattern: e.currentTarget.value })}>
                     <For each={PATTERNS}>
                       {([value, name]) => (
                         <option value={value} selected={(own().pattern || r().pattern || '0') === value}>
@@ -351,7 +351,7 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
                     </For>
                   </select>
                 </Show>
-                <select class="dinput dwidth" aria-label={tlf('{0} width', r().label)} onChange={(e) => set({ width: e.currentTarget.value })}>
+                <select class="dinput dwidth" aria-label={tlf('{0} width', tl(r().label))} onChange={(e) => set({ width: e.currentTarget.value })}>
                   <For each={WIDTHS}>
                     {(w) => (
                       <option value={w} selected={width() === String(w)}>
@@ -427,11 +427,11 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
           >
             <For each={paramOrder(kind, def()?.params.length ?? 0)}>{(i) => <Param param={def()!.params[i]!} index={i} />}</For>
             <For each={numbers()}>{(input) => <Num input={input} />}</For>
-            <p class="dnote">{NOTES[kind] ?? about()?.about}</p>
+            <p class="dnote">{tl(NOTES[kind] ?? about()?.about)}</p>
           </Show>
           </Show>
           <Show when={problem()}>
-            <p class="dnote warn">▲ {problem()}</p>
+            <p class="dnote warn">▲ {tl(problem()!)}</p>
           </Show>
         </div>
         <footer>

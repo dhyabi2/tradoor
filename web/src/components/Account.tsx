@@ -100,14 +100,14 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
 
   const [leaving, setLeaving] = createSignal(false);
   const signOut = async () => {
-    if (!confirm('Sign out of this browser? Everything stays with your account; this browser starts empty until you sign in again.')) return;
+    if (!confirm(tl('Sign out of this browser? Everything stays with your account; this browser starts empty until you sign in again.'))) return;
     setLeaving(true);
     // Ended on the server when it can be; dropped here whatever happens.
     await api.signOut().catch(() => undefined);
     startOver();
   };
   const signOutEverywhere = async () => {
-    if (!confirm('Sign out of every browser signed in to this account, this one too? Each one has to sign in again.')) return;
+    if (!confirm(tl('Sign out of every browser signed in to this account, this one too? Each one has to sign in again.'))) return;
     setLeaving(true);
     try {
       await api.signOutEverywhere();
@@ -252,7 +252,7 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
 
   return (
     <>
-      <Show when={status()} fallback={<div class="dim">{error() ?? tl('Reading…')}</div>}>
+      <Show when={status()} fallback={<div class="dim">{tl(error() ?? 'Reading…')}</div>}>
         {(s) => (
           <Show
             when={s().account}
@@ -422,8 +422,8 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
           </Show>
         )}
       </Show>
-      <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
-      <Show when={note()}>{(n) => <div class="dim">{n()}</div>}</Show>
+      <Show when={error()}>{(e) => <div class="warn">▲ {tl(e())}</div>}</Show>
+      <Show when={note()}>{(n) => <div class="dim">{tl(n())}</div>}</Show>
     </>
   );
 }

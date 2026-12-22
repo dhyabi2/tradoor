@@ -19,7 +19,7 @@ import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show
 import { chartSlot, send } from '../engine/client';
 import { chartStudies } from '../lib/chart-studies';
 import { errorText } from '../lib/error-text';
-import { tl } from '../lib/i18n';
+import { tl, tlf } from '../lib/i18n';
 import { checkRule, type RuleCheck } from '../lib/rule-check';
 import { FIELDS, lengthOf, moreSources, PAGE_ONLY_NOTE, pageOnly, rowFilled, sourceLabel, withLength, isChannel, isCompare, isDivergence, isMove, isRise, newRow, presets, readRuleText, RULE_OPS, studySources, writeRule, type Against, type RuleRow, type RuleSource } from '../lib/rule-text';
 import { isRatio } from '../lib/markets';
@@ -51,7 +51,7 @@ export function watchlistChoices(): MarketChoice[] {
   const lists = Object.values(doc.panels).filter((p) => p.type === 'watchlist');
   const out: MarketChoice[] = [];
   lists.forEach((p, i) => {
-    const name = lists.length > 1 ? `Watchlist ${i + 1}` : 'Watchlist';
+    const name = lists.length > 1 ? `${tl('Watchlist')} ${i + 1}` : tl('Watchlist');
     // A ratio is listed, but an alert is weighed on one market's candles.
     const listed = p.markets.filter((m) => !isRatio(m));
     const all = listed.filter((m) => !isSection(m));
@@ -90,7 +90,7 @@ export function RuleAlertForm(props: {
   const [look, setLook] = createSignal<{ result: RuleCheck } | { error: string } | null>(null);
   const choices = createMemo(() => {
     const list = watchlistChoices();
-    if (props.markets) list.unshift({ value: 'kept', label: `Its ${props.markets.length} markets`, markets: props.markets });
+    if (props.markets) list.unshift({ value: 'kept', label: tlf('Its {0} markets', props.markets.length), markets: props.markets });
     return list;
   });
   const [marketsChoice, setMarketsChoice] = createSignal(props.markets ? 'kept' : '');
@@ -188,11 +188,11 @@ export function RuleAlertForm(props: {
           <option value="">{tl('A preset…')}</option>
           <Show when={ready().some((p) => p.mine)}>
             <optgroup label={tl('On your chart')}>
-              <For each={ready().filter((p) => p.mine)}>{(p) => <option value={p.label}>{tl(p.label)}</option>}</For>
+              <For each={ready().filter((p) => p.mine)}>{(p) => <option value={p.label}>{p.say ? tlf(...p.say) : tl(p.label)}</option>}</For>
             </optgroup>
           </Show>
           <optgroup label={tl('From tradoor')}>
-            <For each={ready().filter((p) => !p.mine)}>{(p) => <option value={p.label}>{tl(p.label)}</option>}</For>
+            <For each={ready().filter((p) => !p.mine)}>{(p) => <option value={p.label}>{p.say ? tlf(...p.say) : tl(p.label)}</option>}</For>
           </optgroup>
         </select>
       </label>

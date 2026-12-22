@@ -16,7 +16,8 @@ import { useDismiss } from '../lib/dismiss';
 import { Icon } from '../lib/icons';
 import { tabTitle } from '../lib/tab-title';
 import { CHART_THEME, FONT_BOLD, FONT_PX, readableOn, SCHEME, TEXT_SCALE, UI_THEME } from '../lib/theme';
-import { allTimeframes, stepTimeframe, tfLabel, tfName } from '../lib/timeframes';
+import { allTimeframes, stepTimeframe, tfLabel } from '../lib/timeframes';
+import { tfSay } from '../lib/timeframe-say';
 import { loadMarks } from '../lib/exchanges';
 import { pageOnlyAlerts, showAlertsPanel, startAlerts, unread } from '../lib/alerts';
 import { Toasts } from '../components/Toasts';
@@ -104,7 +105,7 @@ function commands(): Command[] {
   const list: Command[] = [];
   if (focus && focus.type !== 'watchlist') {
     list.push({ group: 'Panel', label: 'Change symbol…', hint: 'a–z', run: () => setOverlay({ kind: 'symbol', panelId: focus.id, initial: '' }) });
-    for (const tf of allTimeframes(doc.customTimeframes)) list.push({ group: 'Timeframe', label: tfName(tf), hint: tfLabel(tf), run: () => setPanelTimeframe(focus.id, tf) });
+    for (const tf of allTimeframes(doc.customTimeframes)) list.push({ group: 'Timeframe', label: tfSay(tf), hint: tfLabel(tf), run: () => setPanelTimeframe(focus.id, tf) });
   }
   if (focus?.type === 'chart') {
     const chart = focus;
@@ -128,7 +129,7 @@ function commands(): Command[] {
   if (focus) {
     list.push({ group: 'Link', label: 'Unlink this panel', run: () => setPanelLink(focus.id, null) });
     for (const color of LINK_COLORS) list.push({ group: 'Link', label: tlf('Link this panel to {0}', tlx('color', color)), run: () => setPanelLink(focus.id, color) });
-    list.push({ group: 'Panel', label: `Close ${panelTitle(focus)}`, run: () => update((d) => removePanel(d, focus.id)) });
+    list.push({ group: 'Panel', label: tlf('Close {0}', panelTitle(focus)), run: () => update((d) => removePanel(d, focus.id)) });
   }
   list.push(
     { group: 'App', label: 'Settings and colours…', run: () => setOverlay({ kind: 'settings' }) },
@@ -140,7 +141,7 @@ function commands(): Command[] {
       group: 'App',
       label: 'Reset workspace to default',
       run: () => {
-        if (confirm('Replace this workspace with the default layout?')) resetWorkspace();
+        if (confirm(tl('Replace this workspace with the default layout?'))) resetWorkspace();
       },
     },
   );

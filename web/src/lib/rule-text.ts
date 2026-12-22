@@ -221,11 +221,16 @@ export const withLength = (token: string, n: string): string => token.replace(LE
 
 export interface RulePreset {
   label: string;
+  /** The label as a sentence and what fills it, for tlf(): where a name goes into it. */
+  say?: [string, ...unknown[]];
   rows: RuleRow[];
   any?: boolean;
   /** From an indicator on the reader's chart, with its settings there; else one tradoor offers to all. */
   mine?: boolean;
 }
+
+/** A label with the indicator's name in it, and its parts for the reader's language. */
+const made = (s: string, ...v: unknown[]) => ({ label: s.replace(/\{(\d)\}/g, (_, i: string) => String(v[+i])), say: [s, ...v] as [string, ...unknown[]] });
 
 const line = (sources: RuleSource[], study: string, key: string) => sources.find((s) => s.value === `${study}/${key}`)?.value;
 
@@ -240,58 +245,58 @@ export function presets(studies: StudyMeta[]): RulePreset[] {
     if (kind === 'rsi' && line(sources, s.id, 'rsi')) {
       const rsi = `${s.id}/rsi`;
       out.push(
-        { label: `${name} enters oversold (below 30)`, rows: [newRow(rsi, 'crossing_down', { value: '30' })] },
-        { label: `${name} enters overbought (above 70)`, rows: [newRow(rsi, 'crossing_up', { value: '70' })] },
-        { label: `${name} leaves oversold`, rows: [newRow(rsi, 'crossing_up', { value: '30' })] },
-        { label: `${name} leaves overbought`, rows: [newRow(rsi, 'crossing_down', { value: '70' })] },
-        { label: `${name} bullish divergence`, rows: [newRow(rsi, 'bull_div')] },
-        { label: `${name} bearish divergence`, rows: [newRow(rsi, 'bear_div')] },
+        { ...made('{0} enters oversold (below 30)', name), rows: [newRow(rsi, 'crossing_down', { value: '30' })] },
+        { ...made('{0} enters overbought (above 70)', name), rows: [newRow(rsi, 'crossing_up', { value: '70' })] },
+        { ...made('{0} leaves oversold', name), rows: [newRow(rsi, 'crossing_up', { value: '30' })] },
+        { ...made('{0} leaves overbought', name), rows: [newRow(rsi, 'crossing_down', { value: '70' })] },
+        { ...made('{0} bullish divergence', name), rows: [newRow(rsi, 'bull_div')] },
+        { ...made('{0} bearish divergence', name), rows: [newRow(rsi, 'bear_div')] },
       );
     }
     if ((kind === 'ema' || kind === 'sma') && line(sources, s.id, kind)) {
       const avg = `${s.id}/${kind}`;
       averages.push({ value: avg, label: name, study: s.id });
-      out.push({ label: `Price crosses above ${name}`, rows: [newRow('close', 'crossing_up', { against: 'line', line: avg })] }, { label: `Price crosses below ${name}`, rows: [newRow('close', 'crossing_down', { against: 'line', line: avg })] });
+      out.push({ ...made('Price crosses above {0}', name), rows: [newRow('close', 'crossing_up', { against: 'line', line: avg })] }, { ...made('Price crosses below {0}', name), rows: [newRow('close', 'crossing_down', { against: 'line', line: avg })] });
     }
     if (kind === 'macd' && line(sources, s.id, 'macd')) {
       out.push(
-        { label: `${name}: MACD crosses above Signal`, rows: [newRow(`${s.id}/macd`, 'crossing_up', { against: 'line', line: `${s.id}/signal` })] },
-        { label: `${name}: MACD crosses below Signal`, rows: [newRow(`${s.id}/macd`, 'crossing_down', { against: 'line', line: `${s.id}/signal` })] },
-        { label: `${name}: Histogram turns positive`, rows: [newRow(`${s.id}/histogram`, 'crossing_up', { value: '0' })] },
-        { label: `${name}: Histogram turns negative`, rows: [newRow(`${s.id}/histogram`, 'crossing_down', { value: '0' })] },
-        { label: `${name} bullish divergence`, rows: [newRow(`${s.id}/histogram`, 'bull_div')] },
+        { ...made('{0}: MACD crosses above Signal', name), rows: [newRow(`${s.id}/macd`, 'crossing_up', { against: 'line', line: `${s.id}/signal` })] },
+        { ...made('{0}: MACD crosses below Signal', name), rows: [newRow(`${s.id}/macd`, 'crossing_down', { against: 'line', line: `${s.id}/signal` })] },
+        { ...made('{0}: Histogram turns positive', name), rows: [newRow(`${s.id}/histogram`, 'crossing_up', { value: '0' })] },
+        { ...made('{0}: Histogram turns negative', name), rows: [newRow(`${s.id}/histogram`, 'crossing_down', { value: '0' })] },
+        { ...made('{0} bullish divergence', name), rows: [newRow(`${s.id}/histogram`, 'bull_div')] },
       );
     }
     if (kind === 'vwap' && line(sources, s.id, 'vwap')) {
       // The chart's own VWAP, as it is drawn there: its bands and last period's levels where it has them.
       const v = (key: string) => line(sources, s.id, key);
       out.push(
-        { label: `${name}: Price crosses above VWAP`, rows: [newRow('close', 'crossing_up', { against: 'line', line: v('vwap')! })] },
-        { label: `${name}: Price crosses below VWAP`, rows: [newRow('close', 'crossing_down', { against: 'line', line: v('vwap')! })] },
+        { ...made('{0}: Price crosses above VWAP', name), rows: [newRow('close', 'crossing_up', { against: 'line', line: v('vwap')! })] },
+        { ...made('{0}: Price crosses below VWAP', name), rows: [newRow('close', 'crossing_down', { against: 'line', line: v('vwap')! })] },
       );
       for (const n of [1, 2, 3]) {
         const [up, down] = [v(`upper${n}`), v(`lower${n}`)];
-        if (up) out.push({ label: `${name}: Price above upper band ${n}`, rows: [newRow('close', 'crossing_up', { against: 'line', line: up })] });
-        if (down) out.push({ label: `${name}: Price below lower band ${n}`, rows: [newRow('close', 'crossing_down', { against: 'line', line: down })] });
-        if (up && down) out.push({ label: `${name}: Price back inside band ${n}`, rows: [newRow('close', 'entering', { lo: down, hi: up })] });
+        if (up) out.push({ ...made('{0}: Price above upper band {1}', name, n), rows: [newRow('close', 'crossing_up', { against: 'line', line: up })] });
+        if (down) out.push({ ...made('{0}: Price below lower band {1}', name, n), rows: [newRow('close', 'crossing_down', { against: 'line', line: down })] });
+        if (up && down) out.push({ ...made('{0}: Price back inside band {1}', name, n), rows: [newRow('close', 'entering', { lo: down, hi: up })] });
       }
-      if (v('prevVah')) out.push({ label: `${name}: Price crosses above the previous VAH`, rows: [newRow('close', 'crossing_up', { against: 'line', line: v('prevVah')! })] });
-      if (v('prevVwap')) out.push({ label: `${name}: Price crosses the previous VWAP`, rows: [newRow('close', 'crossing', { against: 'line', line: v('prevVwap')! })] });
-      if (v('prevVal')) out.push({ label: `${name}: Price crosses below the previous VAL`, rows: [newRow('close', 'crossing_down', { against: 'line', line: v('prevVal')! })] });
+      if (v('prevVah')) out.push({ ...made('{0}: Price crosses above the previous VAH', name), rows: [newRow('close', 'crossing_up', { against: 'line', line: v('prevVah')! })] });
+      if (v('prevVwap')) out.push({ ...made('{0}: Price crosses the previous VWAP', name), rows: [newRow('close', 'crossing', { against: 'line', line: v('prevVwap')! })] });
+      if (v('prevVal')) out.push({ ...made('{0}: Price crosses below the previous VAL', name), rows: [newRow('close', 'crossing_down', { against: 'line', line: v('prevVal')! })] });
     }
     if (kind === 'bb' && line(sources, s.id, 'upper')) {
       out.push(
-        { label: `Close above ${name} upper`, rows: [newRow('close', 'crossing_up', { against: 'line', line: `${s.id}/upper` })] },
-        { label: `Close below ${name} lower`, rows: [newRow('close', 'crossing_down', { against: 'line', line: `${s.id}/lower` })] },
-        { label: `Close back inside ${name}`, rows: [newRow('close', 'entering', { lo: `${s.id}/lower`, hi: `${s.id}/upper` })] },
+        { ...made('Close above {0} upper', name), rows: [newRow('close', 'crossing_up', { against: 'line', line: `${s.id}/upper` })] },
+        { ...made('Close below {0} lower', name), rows: [newRow('close', 'crossing_down', { against: 'line', line: `${s.id}/lower` })] },
+        { ...made('Close back inside {0}', name), rows: [newRow('close', 'entering', { lo: `${s.id}/lower`, hi: `${s.id}/upper` })] },
       );
     }
     if (kind === 'stochrsi' && line(sources, s.id, 'k')) {
       out.push(
-        { label: `${name}: %K crosses above %D`, rows: [newRow(`${s.id}/k`, 'crossing_up', { against: 'line', line: `${s.id}/d` })] },
-        { label: `${name}: %K crosses below %D`, rows: [newRow(`${s.id}/k`, 'crossing_down', { against: 'line', line: `${s.id}/d` })] },
-        { label: `${name}: %K above 80`, rows: [newRow(`${s.id}/k`, 'crossing_up', { value: '80' })] },
-        { label: `${name}: %K below 20`, rows: [newRow(`${s.id}/k`, 'crossing_down', { value: '20' })] },
+        { ...made('{0}: %K crosses above %D', name), rows: [newRow(`${s.id}/k`, 'crossing_up', { against: 'line', line: `${s.id}/d` })] },
+        { ...made('{0}: %K crosses below %D', name), rows: [newRow(`${s.id}/k`, 'crossing_down', { against: 'line', line: `${s.id}/d` })] },
+        { ...made('{0}: %K above 80', name), rows: [newRow(`${s.id}/k`, 'crossing_up', { value: '80' })] },
+        { ...made('{0}: %K below 20', name), rows: [newRow(`${s.id}/k`, 'crossing_down', { value: '20' })] },
       );
     }
   }
@@ -302,8 +307,8 @@ export function presets(studies: StudyMeta[]): RulePreset[] {
     for (let j = i + 1; j < sorted.length; j++) {
       const [fast, slow] = [sorted[i]!, sorted[j]!];
       out.push(
-        { label: `${fast.label} crosses above ${slow.label}`, rows: [newRow(fast.value, 'crossing_up', { against: 'line', line: slow.value })] },
-        { label: `${fast.label} crosses below ${slow.label}`, rows: [newRow(fast.value, 'crossing_down', { against: 'line', line: slow.value })] },
+        { ...made('{0} crosses above {1}', fast.label, slow.label), rows: [newRow(fast.value, 'crossing_up', { against: 'line', line: slow.value })] },
+        { ...made('{0} crosses below {1}', fast.label, slow.label), rows: [newRow(fast.value, 'crossing_down', { against: 'line', line: slow.value })] },
       );
     }
   }

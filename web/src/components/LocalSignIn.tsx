@@ -60,7 +60,7 @@ function Screen(props: { first: Answer }) {
               {busy() ? tl('Signing in…') : tl('Sign in')}
             </button>
           </Show>
-          <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
+          <Show when={error()}>{(e) => <div class="warn">▲ {tl(e())}</div>}</Show>
         </div>
       </form>
     </div>

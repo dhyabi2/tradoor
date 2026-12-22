@@ -251,7 +251,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
         <span class="spacer" />
         {/* A script the moderator removed says so, on the chart or not. */}
         <Show when={!shown() || e.where === 'removed'}>
-          <span class="where">{e.layer && !removed().includes(e.id) ? tl('hidden') : e.where}</span>
+          <span class="where">{e.layer && !removed().includes(e.id) ? tl('hidden') : tl(e.where)}</span>
         </Show>
         <Show
           when={e.layer}
@@ -445,7 +445,7 @@ export function IndicatorPicker(props: { panel: ChartPanelState; onClose(): void
         </Show>
       </div>
       <footer class="ind-about">
-        <span>{tl(current()?.about) ?? blurb()}</span>
+        <span>{tl(current()?.about ?? blurb())}</span>
         <button class="dbtn fx-write" data-tip="An indicator of your own, in a few lines of Frost Script" onClick={() => write()}>
           <Icon name="ice" size={12} /> {tl('New Frost Script')}
         </button>

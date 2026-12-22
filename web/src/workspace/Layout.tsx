@@ -16,7 +16,7 @@ import { tfLabel } from '../lib/timeframes';
 import { ChartPanel } from '../panels/ChartPanel';
 import { activate, addPanel, bareChart, inDock, LINK_COLORS, movePanel, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, setSizes, shares, tabsOf, type DropZone, type LayoutNode, type Panel, type PanelType, type SplitNode, type TabsNode } from './model';
 import { doc, focusedPanelId, focusPanel, marketOf, maximized, setMaximized, setPanelLink, targetChart, timeframeOf, update } from './store';
-import { tl, tlf } from '../lib/i18n';
+import { tl, tlf, tlx } from '../lib/i18n';
 
 // A phone's shell: only a phone needs it, so the wide screen's first download does not carry it.
 const Dock = lazy(() => import('./Dock').then((m) => ({ default: m.Dock })));
@@ -379,7 +379,7 @@ function LinkButton(props: { panel: Panel }) {
       class="linkbtn"
       classList={{ linked: props.panel.link !== null }}
       style={props.panel.link ? { color: `var(--link-${props.panel.link})` } : undefined}
-      data-tip={props.panel.link ? tlf('Linked to the {0} group — click for the next group', props.panel.link) : 'Not linked — click to join a group that shares one market'}
+      data-tip={props.panel.link ? tlf('Linked to the {0} group — click for the next group', tlx('link', props.panel.link)) : 'Not linked — click to join a group that shares one market'}
       onClick={(e) => {
         e.stopPropagation();
         setPanelLink(props.panel.id, next());

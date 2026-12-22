@@ -291,7 +291,7 @@ export function DrawingSettings(props: {
             </SettingRow>
             <For each={parseLevels(style().bands, 'avwap')}>
               {(band, i) => (
-                <SettingRow label={`Bands #${i() + 1}`}>
+                <SettingRow label={tlf('Bands #{0}', i() + 1)}>
                   <ColorField value={band.color} onChange={(c) => set('bands', serializeLevels(parseLevels(style().bands, 'avwap').map((b, j) => (j === i() ? { ...b, color: c } : b))))} />
                   <DashSelect value={band.dash} onChange={(d) => set('bands', serializeLevels(parseLevels(style().bands, 'avwap').map((b, j) => (j === i() ? { ...b, dash: d } : b))))} />
                 </SettingRow>
@@ -850,7 +850,7 @@ function ExtendRow(props: { flag(key: string, fallback?: boolean): boolean; set(
 
 function ArrowToggle(props: { title: string; on: boolean; left?: boolean; onChange(v: boolean): void }) {
   return (
-    <button class="dbtn icon" classList={{ on: props.on }} data-tip={`${props.title}: ${props.on ? 'arrow' : 'normal'}`} onClick={() => props.onChange(!props.on)}>
+    <button class="dbtn icon" classList={{ on: props.on }} data-tip={`${props.title}: ${tl(props.on ? 'arrow' : 'normal')}`} onClick={() => props.onChange(!props.on)}>
       {props.left ? (props.on ? '←—' : '○—') : props.on ? '—→' : '—○'}
     </button>
   );

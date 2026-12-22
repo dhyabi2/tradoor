@@ -57,7 +57,7 @@ export function UsernameClaim(props: { button?: string; current?: string | null 
           <span>{props.current ? tl('Change') : tl('Choose')}</span>
         </button>
       </div>
-      <Show when={problem() ?? error()}>{(m) => <span class="warn">▲ {m()}</span>}</Show>
+      <Show when={problem() ?? error()}>{(m) => <span class="warn">▲ {tl(m())}</span>}</Show>
       <Show when={done()}>{(n) => <span class="uname-done">{tl('You go by')} @{n()} {tl('from now on.')}</span>}</Show>
     </div>
   );

@@ -224,7 +224,7 @@ function zoneChoices(): { value: string; label: string }[] {
     .map((z) => ({ zone: z, offset: offsetMinutes(z, now) }))
     .sort((a, b) => a.offset - b.offset || a.zone.localeCompare(b.zone));
   return [
-    { value: LOCAL_ZONE, label: `Local — ${deviceZone()} (${offsetLabel(offsetMinutes(LOCAL_ZONE, now))})` },
+    { value: LOCAL_ZONE, label: tlf('Local — {0} ({1})', deviceZone(), offsetLabel(offsetMinutes(LOCAL_ZONE, now))) },
     { value: 'UTC', label: 'UTC' },
     ...named.map((z) => ({ value: z.zone, label: `${z.zone.replaceAll('_', ' ')} (${offsetLabel(z.offset)})` })),
   ];
@@ -325,7 +325,7 @@ function TelegramSection() {
     <>
       <h2>{tl('Notifications')}</h2>
       <p class="lead">{tl('Price alerts and the signals you turn on fire on the server, so they reach your phone whether or not a tab is open. Use Telegram, Discord, this device\'s own notifications, or all of them, and turn each one on or off.')}</p>
-      <Show when={status()} fallback={<div class="dim">{error() ?? tl('Reading…')}</div>}>
+      <Show when={status()} fallback={<div class="dim">{tl(error() ?? 'Reading…')}</div>}>
         {(s) => (
           <Show
             when={s().enabled}
@@ -407,8 +407,8 @@ function TelegramSection() {
           </Show>
         )}
       </Show>
-      <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
-      <Show when={note() && !error()}>{(n) => <div class="dim">{n()}</div>}</Show>
+      <Show when={error()}>{(e) => <div class="warn">▲ {tl(e())}</div>}</Show>
+      <Show when={!error() && note()}>{(n) => <div class="dim">{tl(n())}</div>}</Show>
       <DiscordCard />
       <PushCard />
     </>
@@ -544,7 +544,7 @@ function PushCard() {
   };
 
   return (
-    <Show when={status()} fallback={<Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>}>
+    <Show when={status()} fallback={<Show when={error()}>{(e) => <div class="warn">▲ {tl(e())}</div>}</Show>}>
       {(s) => (
         <div class="set-card notify-card">
           <div class="notify-head">
@@ -602,8 +602,8 @@ function PushCard() {
               </Show>
             </div>
           </Show>
-          <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
-          <Show when={note() && !error()}>{(n) => <div class="dim">{n()}</div>}</Show>
+          <Show when={error()}>{(e) => <div class="warn">▲ {tl(e())}</div>}</Show>
+          <Show when={!error() && note()}>{(n) => <div class="dim">{tl(n())}</div>}</Show>
         </div>
       )}
     </Show>
@@ -670,7 +670,7 @@ function DiscordCard() {
   };
 
   return (
-    <Show when={status()} fallback={<Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>}>
+    <Show when={status()} fallback={<Show when={error()}>{(e) => <div class="warn">▲ {tl(e())}</div>}</Show>}>
       {(s) => (
         <div class="set-card notify-card">
           <div class="notify-head">
@@ -715,8 +715,8 @@ function DiscordCard() {
               </Show>
             </div>
           </Show>
-          <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
-          <Show when={note() && !error()}>{(n) => <div class="dim">{n()}</div>}</Show>
+          <Show when={error()}>{(e) => <div class="warn">▲ {tl(e())}</div>}</Show>
+          <Show when={!error() && note()}>{(n) => <div class="dim">{tl(n())}</div>}</Show>
         </div>
       )}
     </Show>
@@ -1381,7 +1381,7 @@ function AdvancedSection(props: { onClose(): void }) {
           <button
             class="btn danger"
             onClick={() => {
-              if (!confirm('Replace this workspace with the default layout?')) return;
+              if (!confirm(tl('Replace this workspace with the default layout?'))) return;
               resetWorkspace();
               props.onClose();
             }}
@@ -1419,7 +1419,7 @@ function OwnerRows() {
             class="btn"
             disabled={!OWNER_PATTERN.test(other().trim())}
             onClick={() => {
-              if (confirm("Switch to that id's drawings and layout? This browser's stay under its own id.")) switchOwner(other().trim());
+              if (confirm(tl("Switch to that id's drawings and layout? This browser's stay under its own id."))) switchOwner(other().trim());
             }}
           >
             {tl('Use')}

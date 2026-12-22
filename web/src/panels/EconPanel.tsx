@@ -129,7 +129,7 @@ export function EconPanel(props: { panel: EconPanelState }) {
 
   const when = (e: EconEvent) => {
     const key = dayOf(e);
-    const day = key === today() ? 'Today' : key === shiftDay(today(), 1) ? 'Tomorrow' : dayName(key);
+    const day = key === today() ? tl('Today') : key === shiftDay(today(), 1) ? tl('Tomorrow') : dayName(key);
     return `${day} ${formatHm(e.at)}`;
   };
   const dayHead = (key: string) => (key === today() ? 'Today' : key === shiftDay(today(), 1) ? 'Tomorrow' : key === shiftDay(today(), -1) ? 'Yesterday' : '');
@@ -215,7 +215,7 @@ export function EconPanel(props: { panel: EconPanelState }) {
                 return (
                   <div class="ec-day">
                     <Show when={dayHead(row.key)}>
-                      <b>{dayHead(row.key)}</b>
+                      <b>{tl(dayHead(row.key))}</b>
                     </Show>
                     {dayName(row.key)}
                   </div>

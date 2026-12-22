@@ -138,7 +138,7 @@ export function PositionTicket(props: {
 
   const field = (label: string, input: JSX.Element, hint?: () => string, tone?: string) => (
     <label class="tfield">
-      <span class="tlabel">{label}</span>
+      <span class="tlabel">{tl(label)}</span>
       <div class="trow">{input}</div>
       <Show when={hint?.()}>{(h) => <span class={`thint num ${tone ?? ''}`}>{h()}</span>}</Show>
     </label>
@@ -197,7 +197,7 @@ export function PositionTicket(props: {
               () => (inPercent() ? `= $${riskAmount().toFixed(2)}` : ''),
             )}
           >
-            {field('Risk $', <NumField value={cents(made().loss)} onValue={(v) => v > 0 && lossPerCoin(entry(), stop(), live(), dir) > 0 && setCoins(v / lossPerCoin(entry(), stop(), live(), dir))} label="Risk" />, () => `${((made().loss / account()) * 100).toFixed(2)}% of account`)}
+            {field('Risk $', <NumField value={cents(made().loss)} onValue={(v) => v > 0 && lossPerCoin(entry(), stop(), live(), dir) > 0 && setCoins(v / lossPerCoin(entry(), stop(), live(), dir))} label="Risk" />, () => tlf('{0}% of account', ((made().loss / account()) * 100).toFixed(2)))}
           </Show>
         </div>
         <Readout figures={made()} hasLegs={live().some((l) => l.kind !== 'take')} avgEntry={hasAdds() ? String(round(fullEntry(entry(), coins(), live()))) : null} />
@@ -238,7 +238,7 @@ export function PositionTicket(props: {
             const ok = () => fits(x().l, entry(), stop(), target());
             const moved = () => (x().l.percent / 100) * coins();
             return (
-              <div classList={{ tleg: true, bad: !ok() }} data-tip={ok() ? undefined : tlf('Left out: a level here goes {0}', WHERE[x().l.kind])}>
+              <div classList={{ tleg: true, bad: !ok() }} data-tip={ok() ? undefined : tlf('Left out: a level here goes {0}', tl(WHERE[x().l.kind]))}>
                 <span class={`tleg-name ${x().l.kind}`}>
                   {legName(x().l.kind)}
                   {x().n}

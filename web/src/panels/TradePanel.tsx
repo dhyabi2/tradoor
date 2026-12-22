@@ -875,7 +875,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         <Show when={watching()}>
           <p class="dim om-note">{tl('Watching only: this account has no key to send orders with.')}</p>
         </Show>
-        <Show when={last()}>{(l) => <p class={`om-note ${l().ok ? 'dim' : 'warn'}`}>{l().ok ? '✓' : '▲'} {l().text}</p>}</Show>
+        <Show when={last()}>{(l) => <p class={`om-note ${l().ok ? 'dim' : 'warn'}`}>{l().ok ? '✓' : '▲'} {tl(l().text)}</p>}</Show>
         <Show when={position()}>
           {(p) => (
             <div class="om-pos num">

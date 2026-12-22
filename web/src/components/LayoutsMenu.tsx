@@ -55,7 +55,7 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
   };
 
   const save = async () => {
-    const name = prompt('Save this layout as', doc.name)?.trim();
+    const name = prompt(tl('Save this layout as'), doc.name)?.trim();
     if (!name) return;
     const same = saved()?.layouts.find((l) => l.name === name);
     if (same && !confirm(tlf('Save over {0}?', name))) return;
@@ -117,7 +117,7 @@ export function LayoutsMenu(props: { onClose?(): void; inSettings?: boolean }) {
       <For each={LAYOUTS}>
         {(l) => (
           <button class="lo-row" onClick={() => pick(l.id)}>
-            <span class="lo-name">{l.name}</span>
+            <span class="lo-name">{tl(l.name)}</span>
             <span class="lo-note">{tl(l.note)}</span>
           </button>
         )}

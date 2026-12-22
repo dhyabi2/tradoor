@@ -8,7 +8,7 @@ import type { Levels, Settings } from './footprint';
 import { fillBar, onRecorded, recordedFootprint } from './fp-recorder';
 import { recorderSettings } from './fp-settings';
 import { formatClock } from './timezone';
-import { tl } from './i18n';
+import { tl, tlf } from './i18n';
 
 /** One chart's fills. Made inside the chart, whose end stops them. */
 export function handFills() {
@@ -40,7 +40,7 @@ export function handFills() {
       const now = filling();
       if (now?.market !== market) return null;
       const pct = Math.floor(now.share * 100);
-      return { text: `filling the ${formatClock(now.time).slice(0, 5)} bar from Binance · ${pct}%`, tip: "The bar's trades from Binance's trade history, kept in this browser: how far the trades that came reach into the bar", progress: now.share };
+      return { text: tlf('filling the {0} bar from Binance · {1}%', formatClock(now.time).slice(0, 5), pct), tip: "The bar's trades from Binance's trade history, kept in this browser: how far the trades that came reach into the bar", progress: now.share };
     },
     async fill(market: string, time: number, barMs: number, tick: number): Promise<void> {
       if (filling()) return fail('A bar is being filled already');

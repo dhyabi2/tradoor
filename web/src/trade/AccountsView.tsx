@@ -264,7 +264,7 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
                   disabled={busy()}
                   onClick={() => {
                     setChoices(null);
-                    void run(() => (venue() === 'hyperliquid' ? connectHyperliquid(network(), days(), name(), w.id) : connectLighter(network(), name(), keyIndex(), idx(), w.id)), `Connected with ${w.name}`);
+                    void run(() => (venue() === 'hyperliquid' ? connectHyperliquid(network(), days(), name(), w.id) : connectLighter(network(), name(), keyIndex(), idx(), w.id)), tlf('Connected with {0}', w.name));
                   }}
                 >
                   <Show when={w.icon} fallback={<span class="om-wallet-blank" />}>

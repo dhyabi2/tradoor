@@ -159,7 +159,7 @@ function Optimizer(props: TesterProps) {
     } else props.onChange({ inputs: c.inputs });
   };
 
-  const label = (index: number) => numbers().find((v) => v.index === index)?.inp.label ?? `Setting ${index + 1}`;
+  const label = (index: number) => numbers().find((v) => v.index === index)?.inp.label ?? tlf('Setting {0}', index + 1);
   const shade = (v: number, c: Cell) => {
     const s = scored(c);
     if (!Number.isFinite(v) || !s || s.closed < FEW) return undefined;
@@ -203,7 +203,7 @@ function Optimizer(props: TesterProps) {
               </Show>
               <span class="dim">{count() > 300 ? tl('a large grid: it takes a while on a long chart') : tl('each over every bar the chart holds, several at once')}</span>
             </div>
-            <Show when={error()}>{(e) => <p class="warn">{e()}</p>}</Show>
+            <Show when={error()}>{(e) => <p class="warn">{tl(e())}</p>}</Show>
           </div>
           <Show when={cells().length > 0}>
             <Show when={running()}>

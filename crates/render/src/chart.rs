@@ -1228,8 +1228,9 @@ impl Chart {
                     let key = FORMULA_FILLS[study.fills.len() % FORMULA_FILLS.len()];
                     study.fills.push(StudyFill { upper: a, lower: b, key, color: "#2962ff1f", crossed_key: key, crossed_color: "#2962ff1f", rgba: int(color) });
                 }
-                [kind @ ("mark" | "arrow"), above, color, text] => {
+                ["mark", above, color, text] => {
                     let Some(hits) = take(n) else { return };
+                    // A bar's 1 is a dot there; more, as a backtest's trades have, an arrow, 2 the nearest the bar.
                     // Its style by its place among the script's marks, not by how often those before it hit.
                     let plot = FORMULA_MARKS[marks.min(FORMULA_MARKS.len() - 1)];
                     marks += 1;
@@ -1238,7 +1239,7 @@ impl Chart {
                         // The forming bar's too, past the closed ones, now that formulas run over it.
                         let Some(time) = self.bar(i).map(|b| b.time) else { continue };
                         if *hit != 0.0 {
-                            study.markers.push(StudyMarker { time, above: *above == "1", text: (*text).to_string(), tone, plot, hollow: false, arrow: if *kind == "arrow" { *hit as u8 } else { 0 }, price: None });
+                            study.markers.push(StudyMarker { time, above: *above == "1", text: (*text).to_string(), tone, plot, hollow: false, arrow: (*hit as u8).saturating_sub(1), price: None });
                         }
                     }
                 }
@@ -3099,11 +3100,11 @@ impl Chart {
                     Tone::Ink(ink) => self.named_color(ink).unwrap_or(t.text),
                     Tone::Rgba(v) => Color::rgba(v),
                 });
+                let size = t.font_px - 1.0;
                 // On a price of its own: a dot there, and its text in a box of its colour beyond it.
                 if let Some(price) = m.price {
                     let y = pane.scale.y(price) as f32;
                     f.circle(x, y, 3.5, color);
-                    let size = t.font_px - 1.0;
                     let (w, h) = (m.text.chars().count() as f32 * self.char_width * size / t.font_px + 10.0, size + 6.0);
                     let top = if m.above { y - 6.0 - h } else { y + 6.0 };
                     f.rect(x - w / 2.0, top, w, h, color);
@@ -3112,7 +3113,6 @@ impl Chart {
                 }
                 let (s, edge, baseline) = if m.above { (-1.0, pane.scale.y(c.high) as f32, Baseline::Bottom) } else { (1.0, pane.scale.y(c.low) as f32, Baseline::Top) };
                 let radius = if m.text.is_empty() { 5.0 } else { 2.5 };
-                let size = t.font_px - 1.0;
                 let mut word = 8.0 + 2.0 * radius;
                 if m.arrow > 0 {
                     // Several on one bar stand in a column, as live fills do, each beyond the word before it.
@@ -6298,8 +6298,8 @@ mod tests {
         let n = c.candles().len();
         let hit = |place: f64| (0..n).map(move |i| if i == n - 5 { place } else { 0.0 });
         // As a backtest that turns round draws it: the old trade closed and the new one opened, on one bar and side.
-        let values: Vec<f64> = hit(1.0).chain(hit(2.0)).chain(hit(1.0)).chain(hit(2.0)).collect();
-        let meta = "pane\t0\narrow\t1\t2\tClose\narrow\t1\t2\tShort\narrow\t0\t3\tShut\narrow\t0\t3\tLong\n";
+        let values: Vec<f64> = hit(2.0).chain(hit(3.0)).chain(hit(2.0)).chain(hit(3.0)).collect();
+        let meta = "pane\t0\nmark\t1\t2\tClose\nmark\t1\t2\tShort\nmark\t0\t3\tShut\nmark\t0\t3\tLong\n";
         c.set_formula("fx-bt", "Backtest", meta, &values, false);
         let frame = c.render(1_800_000_000_000);
         let y = |word: &str| frame.texts.iter().find(|t| t.text == word).expect("written").y;

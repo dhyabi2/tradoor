@@ -300,10 +300,10 @@ function tradesDrawn(trades: Float64Array, n: number): { meta: string; values: F
   const count = trades.length / TRADE_SIZE;
   const from = Math.max(0, count - DRAWN);
   const marks = [new Float64Array(n), new Float64Array(n), new Float64Array(n), new Float64Array(n)];
-  // An arrow's place in its bar's column, from 1: a trade closed and the next opened on one bar stand one beyond the other.
+  // An arrow's place in its bar's column, from 2 (a mark's 1 is a dot): a trade closed and the next opened on one bar stand one beyond the other.
   const taken = [new Uint8Array(n), new Uint8Array(n)];
   const put = (mark: number, above: number, bar: number) => {
-    if (bar >= 0 && bar < n && !marks[mark]![bar]) marks[mark]![bar] = ++taken[above]![bar]!;
+    if (bar >= 0 && bar < n && !marks[mark]![bar]) marks[mark]![bar] = ++taken[above]![bar]! + 1;
   };
   const lines: number[] = [];
   let rows = '';
@@ -318,7 +318,7 @@ function tradesDrawn(trades: Float64Array, n: number): { meta: string; values: F
     rows += `line\t${open ? GREY : t[9]! > 0 ? GREEN : RED}\t12\t1\t0\n`;
     lines.push(entryBar, t[3]!, exitBar, t[6]!);
   }
-  const meta = `pane\t0\narrow\t0\t${GREEN}\tLong\narrow\t1\t${RED}\tShort\narrow\t1\t${RED}\tClose\narrow\t0\t${GREEN}\tClose\n${rows}`;
+  const meta = `pane\t0\nmark\t0\t${GREEN}\tLong\nmark\t1\t${RED}\tShort\nmark\t1\t${RED}\tClose\nmark\t0\t${GREEN}\tClose\n${rows}`;
   const all = new Float64Array(4 * n + lines.length);
   marks.forEach((m, i) => all.set(m, i * n));
   all.set(lines, 4 * n);

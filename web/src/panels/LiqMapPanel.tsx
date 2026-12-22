@@ -33,7 +33,7 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
   const [map, setMap] = createSignal<LiqMap | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [rows, setRows] = createSignal(200);
-  const [hover, setHover] = createSignal<{ row: number; x: number; y: number } | null>(null);
+  const [hover, setHover] = createSignal<{ row: number; x: number; y: number; touch?: boolean } | null>(null);
   let host!: HTMLDivElement;
   let canvas!: HTMLCanvasElement;
 
@@ -259,19 +259,43 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
     const h = hover();
     if (h && h.row >= 0 && h.row < n) {
       ctx.fillStyle = p.text;
-      ctx.globalAlpha = 0.12;
+      // Under a finger a row a pixel or two wide needs a firmer line.
+      ctx.globalAlpha = h.touch ? 0.5 : 0.12;
       ctx.fillRect(x(h.row), plot.y, Math.max(1, bar), plot.h);
       ctx.globalAlpha = 1;
     }
   }
 
   const onMove = (e: MouseEvent) => {
+    // The mouse move a phone makes up after a tap: onTouch has it already.
+    if (hover()?.touch) return;
     const r = host.getBoundingClientRect();
     const px = e.clientX - r.left;
     const n = rowCount();
     if (n === 0 || px < PAD.left || px > r.width - PAD.right) return setHover(null);
     setHover({ row: Math.floor(((px - PAD.left) / plotWidth()) * n), x: px, y: e.clientY - r.top });
   };
+
+  /** A finger: a tap or a sideways swipe reads the rows, held to the map's edges; it stays when lifted. */
+  const onTouch = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') {
+      // A real mouse, on a screen that takes both: its own read-out from here.
+      if (hover()?.touch) setHover(null);
+      return;
+    }
+    if (!e.isPrimary) return;
+    const r = host.getBoundingClientRect();
+    const n = rowCount();
+    if (n === 0) return;
+    const px = Math.max(PAD.left, Math.min(r.width - PAD.right, e.clientX - r.left));
+    setHover({ row: Math.min(n - 1, Math.floor(((px - PAD.left) / plotWidth()) * n)), x: px, y: e.clientY - r.top, touch: true });
+  };
+  // A tap anywhere else puts the read-out away.
+  const away = (e: PointerEvent) => {
+    if (hover()?.touch && !host.contains(e.target as Node)) setHover(null);
+  };
+  document.addEventListener('pointerdown', away);
+  onCleanup(() => document.removeEventListener('pointerdown', away));
 
   /** The row under the pointer, spelled out. */
   const readout = createMemo(() => {
@@ -285,8 +309,15 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
       .filter((e) => e.v > 0);
     const total = per.reduce((t, e) => t + e.v, 0);
     const run = below ? sums().long[h.row] : sums().short[h.row];
-    return { from, to: from + m.step, below, per, total, run: run ?? 0, x: h.x, y: h.y };
+    return { from, to: from + m.step, below, per, total, run: run ?? 0, x: h.x, y: h.y, touch: h.touch };
   });
+
+  /** Beside the pointer; for a finger, at the top of the half it is not on, or the hand would cover it. */
+  const tipAt = (r: { x: number; y: number; touch?: boolean }) => {
+    const width = host?.clientWidth ?? 0;
+    if (r.touch) return r.x > width / 2 ? { left: '4px', top: '4px' } : { right: '4px', top: '4px' };
+    return { left: `${Math.min(r.x + 14, width - 220)}px`, top: `${Math.max(4, r.y - 40)}px` };
+  };
 
   const toggle = (exchange: string) => {
     const off = props.panel.off;
@@ -367,7 +398,9 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
           watch(el);
         }}
         onMouseMove={onMove}
-        onMouseLeave={() => setHover(null)}
+        onMouseLeave={() => !hover()?.touch && setHover(null)}
+        onPointerDown={onTouch}
+        onPointerMove={onTouch}
       >
         <canvas ref={canvas} />
         <Show when={!map()}>
@@ -375,7 +408,7 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
         </Show>
         <Show when={readout()}>
           {(r) => (
-            <div class="liqmap-tip" style={{ left: `${Math.min(r().x + 14, (host?.clientWidth ?? 0) - 220)}px`, top: `${Math.max(4, r().y - 40)}px` }}>
+            <div class="liqmap-tip" style={tipAt(r())}>
               <div class="num">
                 {formatPrice(r().from, decimals())} – {formatPrice(r().to, decimals())}
               </div>

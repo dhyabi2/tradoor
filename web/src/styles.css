@@ -977,7 +977,7 @@ table.tape tr.big td { font-weight: 700; background: color-mix(in oklab, current
 .liqmap-key i, .liqmap-tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .liqmap-key.off { opacity: .35; }
 .liqmap-curves { display: flex; gap: 10px; }
-.liqmap-plot { position: relative; flex: 1; min-height: 120px; overflow: hidden; cursor: crosshair; }
+.liqmap-plot { position: relative; flex: 1; min-height: 120px; overflow: hidden; cursor: crosshair; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .liqmap-plot canvas { display: block; }
 .liqmap-plot .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .liqmap-tip { position: absolute; z-index: 2; min-width: 170px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); font-size: .625rem; line-height: 1.6; pointer-events: none; box-shadow: 0 4px 14px rgb(0 0 0 / .35); }

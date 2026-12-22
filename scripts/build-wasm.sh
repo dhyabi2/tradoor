@@ -58,7 +58,8 @@ if command -v wasm-opt >/dev/null 2>&1; then
     -o web/src/wasm/rules/rules.wasm web/src/wasm/rules/rules.wasm
 fi
 # The order signer, a module of its own loaded only when someone trades: no glue, nothing imported.
-cargo build -p tradoor-trade-wasm --target wasm32-unknown-unknown --profile wasm
+# In 32-bit arithmetic and with the short SHA-256: wasm multiplies no 128 bits, and the long ways are 10 kB more.
+RUSTFLAGS='--cfg cpubits="32" --cfg sha2_backend_soft="compact"' cargo build -p tradoor-trade-wasm --target wasm32-unknown-unknown --profile wasm
 mkdir -p web/src/wasm/trade
 cp target/wasm32-unknown-unknown/wasm/tradoor_trade_wasm.wasm web/src/wasm/trade/trade.wasm
 if command -v wasm-opt >/dev/null 2>&1; then

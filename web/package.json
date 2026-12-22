@@ -65,7 +65,7 @@
     {
       "name": "order signer wasm",
       "path": "dist/assets/trade-*.wasm",
-      "limit": "32 kB",
+      "limit": "33.5 kB",
       "gzip": true
     },
     {

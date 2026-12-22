@@ -55,6 +55,8 @@ const said = (coin: unknown, what: string, no: string | null, at: number) =>
 /** How far from a held finger, in pixels, an order system line is the one it picks up: the engine's own reach,
  *  as the engine then takes the line where the finger is. */
 const HOLD_REACH = 8;
+/** The position's own line is not the engine's to take: a finger's width of it will do. */
+const ENTRY_REACH = 16;
 /** A preview's handle is a finger's width: it is pressed at once, not held, and nothing else is near it to take instead. */
 const DRAFT_REACH = 18;
 
@@ -67,7 +69,7 @@ export async function lineAt(y: number, lines: { id: number; shape: { style?: St
   if (!p0 || !p1 || p0 === p1) return null;
   const perPx = (p0 - p1) / 8;
   let found: { id: number; y: number } | null = null;
-  let near = drafts ? DRAFT_REACH : HOLD_REACH;
+  let near = Infinity;
   for (const { id, shape } of lines) {
     const live = shape.style?.live;
     const price = Number(shape.points?.[0]?.price);
@@ -75,7 +77,8 @@ export async function lineAt(y: number, lines: { id: number; shape: { style?: St
     const ok = drafts ? live === 'draft' && !!shape.style?.field : live === 'order' || live === 'entry';
     if (!ok || !(price > 0)) continue;
     const off = (price - p0) / perPx;
-    if (Math.abs(off) <= near) (near = Math.abs(off)), (found = { id, y: y - off });
+    const reach = drafts ? DRAFT_REACH : live === 'entry' ? ENTRY_REACH : HOLD_REACH;
+    if (Math.abs(off) <= Math.min(near, reach)) (near = Math.abs(off)), (found = { id, y: y - off });
   }
   return found;
 }
@@ -166,8 +169,9 @@ export async function dragDraft(o: { id: number; y: number; lines: { id: number;
 
 /** A take profit or a stop drawn out of the entry line while the pointer is down, set where it is let go.
  *  `auto`: the line itself dragged, a take profit on the side the position gains and a stop on the side it
- *  loses, for the whole position, nothing asked: the band says which as it goes. */
-export function dragExit(o: { side: 'tp' | 'sl' | 'auto'; from: number; style: Style; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void; done(): void; share(x: number, y: number): Promise<number | null> }): void {
+ *  loses, for the whole position, nothing asked: the band says which as it goes.
+ *  `press`: where a finger holds it, up to its width off the line: lifted there again, nothing is set. */
+export function dragExit(o: { press?: number; side: 'tp' | 'sl' | 'auto'; from: number; style: Style; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void; done(): void; share(x: number, y: number): Promise<number | null> }): void {
   const s = o.style;
   const mark = Number(s.mark);
   const auto = o.side === 'auto';
@@ -189,19 +193,31 @@ export function dragExit(o: { side: 'tp' | 'sl' | 'auto'; from: number; style: S
     const n = ++asked;
     void o.priceAt(y).then((p) => n === asked && o.show((g) => g && { ...g, side: sideAt(p), text: words(sideAt(p), p, s) }));
   };
+  const touch = o.press !== undefined;
+  /** Let go where it was taken: nothing to set. */
+  const still = (y: number) => Math.abs(y - (o.press ?? o.from)) < (touch ? 8 : 4);
   const off = () => {
     removeEventListener('pointermove', move);
     removeEventListener('pointerup', up);
+    removeEventListener('pointercancel', stop);
+    removeEventListener('pointerdown', second, true);
     removeEventListener('contextmenu', cancel, true);
   };
   // A right-click while it is held lets it go with nothing set, and opens no menu.
+  // A finger's long press asks for that menu too, on some phones: it goes unopened, and the drag goes on.
   const cancel = (c: Event) => {
     c.preventDefault();
     c.stopImmediatePropagation();
+    if (!touch) stop();
+  };
+  // The phone took the touch for itself (a call, an edge swipe): nothing is set, and no later tap sets it.
+  const stop = () => {
     off();
     o.show(null);
     o.done();
   };
+  // Another finger down is a pinch, not a price.
+  const second = (p: PointerEvent) => touch && !p.isPrimary && stop();
   const up = async (u: PointerEvent) => {
     off();
     const y = u.clientY - o.top;
@@ -210,10 +226,10 @@ export function dragExit(o: { side: 'tp' | 'sl' | 'auto'; from: number; style: S
     const tp = auto ? gains : o.side === 'tp';
     // How much of the position it closes, picked where it was let go (the band stays till then); none, nothing sent.
     // The line itself dragged: all of it, at once.
-    const share = at && Math.abs(y - o.from) >= 4 && tp === gains ? (auto ? 1 : await o.share(u.clientX, y)) : null;
+    const share = at && !still(y) && tp === gains ? (auto ? 1 : await o.share(u.clientX, y)) : null;
     o.show(null);
     o.done();
-    if (!at || Math.abs(y - o.from) < 4) return;
+    if (!at || still(y)) return;
     // A take profit goes where the position gains, a stop where it loses.
     if (tp !== gains) return void toast({ tone: 'warn', title: tl(tp ? 'Not a take profit there' : 'Not a stop there'), body: tlf(tp === !!s.long ? "A {0}'s {1} goes above the price" : "A {0}'s {1} goes below the price", tl(s.long ? 'long' : 'short'), tl(tp ? 'take profit' : 'stop')) });
     if (share === null) return;
@@ -221,6 +237,8 @@ export function dragExit(o: { side: 'tp' | 'sl' | 'auto'; from: number; style: S
   };
   addEventListener('pointermove', move);
   addEventListener('pointerup', up);
+  addEventListener('pointercancel', stop);
+  addEventListener('pointerdown', second, true);
   addEventListener('contextmenu', cancel, true);
 }
 

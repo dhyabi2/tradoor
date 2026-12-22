@@ -1087,16 +1087,16 @@ table.venues tr.off td { color: var(--dim); }
 .mdock { display: flex; flex: none; flex-direction: column; min-height: 0; border-top: 1px solid var(--border); background: var(--surface); }
 /* The handle and the tabs under it drag the sheet: a thumb finds the whole strip, not a 16 px line. */
 .mdock-head { display: flex; flex: none; flex-direction: column; touch-action: none; user-select: none; -webkit-user-select: none; }
-.mdock-grip { display: flex; flex: 0 0 22px; align-items: center; justify-content: center; width: 100%; padding: 0; background: none; cursor: ns-resize; -webkit-tap-highlight-color: transparent; }
+.mdock-grip { display: flex; flex: 0 0 12px; align-items: center; justify-content: center; width: 100%; padding: 0; background: none; cursor: ns-resize; -webkit-tap-highlight-color: transparent; }
 .mdock-grip i { width: 40px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .55; }
 .mdock-grip:active i { opacity: 1; }
 .mdock.folded > .panelbody { display: none; }
-.mdock-tabs { display: flex; flex: 0 0 34px; align-items: stretch; padding-right: 2px; border-bottom: 1px solid var(--border); user-select: none; -webkit-user-select: none; }
+.mdock-tabs { display: flex; flex: 0 0 28px; align-items: stretch; padding-right: 2px; border-bottom: 1px solid var(--border); user-select: none; -webkit-user-select: none; }
 .mdock-tabs [role='tab'] { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; color: var(--muted); font-size: .75rem; font-weight: 600; }
 .mdock-tabs [role='tab'] > span:first-child, .mdock-n > span { text-box: trim-both cap alphabetic; }
 .mdock-tabs [role='tab'].on { color: var(--text); box-shadow: inset 0 -2px 0 var(--primary); }
 .mdock-tabs .grow { flex: 1; }
-.mdock-tabs .iconbtn { align-self: center; min-width: 34px; height: 32px; color: var(--muted); }
+.mdock-tabs .iconbtn { align-self: center; min-width: 34px; height: 28px; color: var(--muted); }
 .mdock-n { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 5px; background: var(--surface-3); color: var(--text); font-size: .625rem; font-weight: 700; }
 .mdock > .panelbody { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 /* The Positions panel's own tabs in the sheet: underlined like the sheet's, a row that scrolls, no tap flash. */

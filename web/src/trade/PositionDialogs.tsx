@@ -10,6 +10,7 @@ import { tl, tlf } from '../lib/i18n';
 import { toast } from '../lib/toasts';
 import { cancel, closePrefs, exits, flatten, order } from './client';
 import { coins, pct, price, usd } from './format';
+import { unread } from './price-text';
 import { exitPnl } from './liq';
 import { isExit, VENUE_INFO, type AccountRef, type OpenOrder, type Position } from './protocol';
 import { Slider } from './Slider';
@@ -30,9 +31,17 @@ export type Anchor = { top: number; bottom: number; left: number; right: number 
  */
 function Card(props: { title: string; at: Anchor; onClose: () => void; children: unknown }) {
   const below = () => innerHeight - props.at.bottom >= Math.min(560, innerHeight / 2);
+  // A phone's keyboard up covers the lower half of the page, Set with it: the panel goes to the top of what is left.
+  const vv = window.visualViewport;
+  const seen = () => (vv && vv.scale < 1.05 && vv.height < innerHeight - 120 ? { top: vv.offsetTop, height: vv.height } : null);
+  const [left, setLeft] = createSignal(seen());
+  const measure = () => setLeft(seen());
+  vv?.addEventListener('resize', measure);
+  vv?.addEventListener('scroll', measure);
+  onCleanup(() => (vv?.removeEventListener('resize', measure), vv?.removeEventListener('scroll', measure)));
   const style = () => ({
     right: `${Math.max(8, innerWidth - props.at.right)}px`,
-    ...(below() ? { top: `${props.at.bottom + 4}px`, 'max-height': `${innerHeight - props.at.bottom - 12}px` } : { bottom: `${innerHeight - props.at.top + 4}px`, 'max-height': `${props.at.top - 12}px` }),
+    ...(left() ? { top: `${left()!.top + 8}px`, 'max-height': `${left()!.height - 16}px` } : below() ? { top: `${props.at.bottom + 4}px`, 'max-height': `${innerHeight - props.at.bottom - 12}px` } : { bottom: `${innerHeight - props.at.top + 4}px`, 'max-height': `${props.at.top - 12}px` }),
   });
   // Esc closes it wherever the focus is: on the chart picking a price, too.
   const esc = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
@@ -150,6 +159,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
   const wrong = (s: ReturnType<typeof side>) => n(s.px()) > 0 && props.mark > 0 && (s.tp === p().size > 0) === n(s.px()) < props.mark;
   const say = (s: ReturnType<typeof side>) => {
     const at = n(s.px());
+    if (unread(s.px())) return tl('Not a price: write it as 44500.5');
     if (!(at > 0)) return s.was && !part() ? tl('Taken off when you save') : s.tp ? tl('No take profit') : tl('No stop');
     if (wrong(s)) return tlf(s.tp ? "A {0}'s take profit goes {1} the price now ({2})" : "A {0}'s stop goes {1} the price now ({2})", tl(p().size > 0 ? 'long' : 'short'), tl(s.tp === p().size > 0 ? 'above' : 'below'), price(props.mark));
     const e = exitPnl({ entry: p().entry, size: signed(), margin: margin(), price: at, fee: feeOf(props.a) });
@@ -169,7 +179,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
       </>
     );
   };
-  const bad = () => wrong(tp) || wrong(sl) || (part() && !(shown() > 0)) || (part() && !(n(tp.px()) > 0) && !(n(sl.px()) > 0));
+  const bad = () => unread(tp.px()) || unread(sl.px()) || wrong(tp) || wrong(sl) || (part() && !(shown() > 0)) || (part() && !(n(tp.px()) > 0) && !(n(sl.px()) > 0));
   const save = async () => {
     setBusy(true);
     const t = n(tp.px()) > 0 ? n(tp.px()) : null;
@@ -241,7 +251,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
               </label>
             </div>
             <Slider value={Math.min(1, n(s.roi()) / 100 / s.top)} set={(f) => s.fromRoi((f * s.top * 100).toFixed(1))} text={`${s.tp ? '+' : '−'}${(n(s.roi()) || 0).toFixed(1)}%`} step={(dir, big) => s.fromRoi(Math.max(0, n(s.roi()) + dir * (big ? 10 : 1)).toFixed(1))} tip={s.tp ? 'ROI on the margin, 0 to 150%' : 'ROI on the margin, 0 to 75%'} />
-            <p class="om-dlg-say" classList={{ bad: wrong(s), est: n(s.px()) > 0 && !wrong(s) }} data-tip={n(s.px()) > 0 && !wrong(s) ? 'When the price reaches it, a market order closes this much. The estimate counts the fee' : undefined}>
+            <p class="om-dlg-say" classList={{ bad: wrong(s) || unread(s.px()), est: n(s.px()) > 0 && !wrong(s) }} data-tip={n(s.px()) > 0 && !wrong(s) ? 'When the price reaches it, a market order closes this much. The estimate counts the fee' : undefined}>
               {say(s)}
             </p>
             <For each={partials(s.tp)}>

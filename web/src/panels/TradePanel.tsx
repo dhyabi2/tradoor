@@ -17,6 +17,7 @@ import { VenueLogo } from '../trade/venue-logo';
 import { Icon } from '../lib/icons';
 import { setDraft, type DraftLine } from '../trade/chart-live';
 import { pickPrice, pricePick, setPricePick } from '../app/ui';
+import { unread } from '../trade/price-text';
 import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { catalog } from '../lib/api';
@@ -474,7 +475,14 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const c = coin();
     const sz = size();
     if (!c) return;
+    const why = tl('Not a number: write it as 0.0002');
+    if (unread(amount())) return setLast({ ok: false, text: `${tl('Size')}: ${why}` });
     if (!(sz > 0)) return setLast({ ok: false, text: 'Enter a size' });
+    // Nor an order whose own price cannot be read, or is not there.
+    if ((kind() === 'limit' || (kind() === 'stop' && stopLimit())) && !(Number(limitPx()) > 0)) return setLast({ ok: false, text: `${tl('Price')}: ${limitPx().trim() ? why : tl('Enter a price')}` });
+    if (kind() === 'stop' && !(Number(trigger()) > 0)) return setLast({ ok: false, text: `${tl('Trigger')}: ${trigger().trim() ? why : tl('Enter a price')}` });
+    // A take profit or stop that cannot be read stops the order: it never goes out without the one asked for.
+    if (exitsOn() && !reduce() && (unread(tp()) || unread(sl()))) return setLast({ ok: false, text: `${unread(tp()) ? 'TP' : 'SL'}: ${tl('Not a price: write it as 44500.5')}` });
     const k: Kind = kind() === 'stop' ? (stopLimit() ? 'stopLimit' : 'stop') : kind();
     const req: Omit<OrderRequest, 'guards'> = {
       coin: c,

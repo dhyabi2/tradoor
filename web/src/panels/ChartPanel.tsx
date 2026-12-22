@@ -870,12 +870,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       addEventListener('pointerdown', away, true);
       setSharePick({ x: x - left, y, side, pick: done });
     });
-  const startExitDrag = (e: PointerEvent | null, side: 'tp' | 'sl' | 'auto', h: { id: number; y: number }) => {
+  const startExitDrag = (e: PointerEvent | null, side: 'tp' | 'sl' | 'auto', h: { id: number; y: number }, press?: number) => {
     e?.preventDefault();
     e?.stopPropagation();
     const style = liveShape(h.id)?.style;
     const top = box.getBoundingClientRect().top;
-    if (style) void liveDragOf().then((m) => m.dragExit({ side, from: h.y, style, top, priceAt: priceAtY, show: setExitDrag, done: () => setOverEntry(null), share: askShare(side === 'auto' ? 'tp' : side) }));
+    if (style) void liveDragOf().then((m) => m.dragExit({ side, press, from: h.y, style, top, priceAt: priceAtY, show: setExitDrag, done: () => setOverEntry(null), share: askShare(side === 'auto' ? 'tp' : side) }));
   };
   /**
    * A finger held still on an order system line picks it up (a phone has no pointer over it before the press):
@@ -904,7 +904,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         keepCrosshair = false;
         setHolding(null);
         exitFinger = true;
-        return startExitDrag(null, 'auto', lh);
+        return startExitDrag(null, 'auto', lh, at.y);
       }
       // The engine took the press as the chart's: it is let go, the line picked, and pressed again where the
       // finger is, so the engine drags the line from here on.

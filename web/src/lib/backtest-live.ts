@@ -18,6 +18,7 @@ import { TRADE_SIZE, type BacktestResult, type ChartBars, type StrategyDrawing, 
 import { fundingKnown, fundingRates, type FundingRates } from './funding';
 import { parseMarket } from './markets';
 import { orderNotice as notice } from './backtest';
+import { tradeNotes } from './trade-notes';
 import { readJson } from './prefs';
 
 const LOWER: [string, number][] = [
@@ -221,7 +222,7 @@ export class LiveBacktest {
       result.funding = run.funding ? this.fundingState : 'off';
       result.settlements = funding?.time.length ?? 0;
       const own: StrategyDrawing = { label: `Strategy · ${run.name}`, meta: out.meta, values: out.values };
-      const drawn = run.draw && trades.length > 0 ? { label: 'Trades', ...tradesDrawn(trades, bars.time.length) } : null;
+      const drawn = run.draw && trades.length > 0 ? { label: 'Trades', ...tradesDrawn(trades, bars) } : null;
       send({ t: 'strategyDrawing', id: this.sid, own, trades: drawn });
       this.show(result);
     });
@@ -291,38 +292,32 @@ export class LiveBacktest {
 }
 
 /**
- * The trades as the chart draws them, on the price: an arrow where each was
- * entered and closed, as live fills have (under the bar for a buy, over it
- * for a sell), and a dashed line from its entry to its exit in the colour of
- * how it went.
+ * The trades as the chart draws them, on the price: an arrow on each bar traded
+ * on, as live fills have (under the bar for a buy, over it for a sell), its
+ * note beyond it (lib/trade-notes), and a dashed line from each entry to its
+ * exit in the colour of how it went.
  */
-function tradesDrawn(trades: Float64Array, n: number): { meta: string; values: Float64Array } {
-  const count = trades.length / TRADE_SIZE;
-  const from = Math.max(0, count - DRAWN);
-  const marks = [new Float64Array(n), new Float64Array(n), new Float64Array(n), new Float64Array(n)];
-  // An arrow's place in its bar's column, from 2 (a mark's 1 is a dot): a trade closed and the next opened on one bar stand one beyond the other.
-  const taken = [new Uint8Array(n), new Uint8Array(n)];
-  const put = (mark: number, above: number, bar: number) => {
-    if (bar >= 0 && bar < n && !marks[mark]![bar]) marks[mark]![bar] = ++taken[above]![bar]! + 1;
-  };
-  const lines: number[] = [];
+function tradesDrawn(trades: Float64Array, bars: ChartBars): { meta: string; values: Float64Array } {
+  const n = bars.time.length;
+  const drawn = trades.subarray(Math.max(0, trades.length - DRAWN * TRADE_SIZE));
+  const marks = new Float64Array(2 * n);
+  const points: number[] = [];
   let rows = '';
-  for (let k = from; k < count; k++) {
-    const t = trades.subarray(k * TRADE_SIZE, (k + 1) * TRADE_SIZE);
-    const long = t[0] === 1;
-    const entryBar = t[1]!;
-    const exitBar = t[4]!;
-    const open = t[13] === 0;
-    put(long ? 0 : 1, long ? 0 : 1, entryBar);
-    if (!open) put(long ? 2 : 3, long ? 1 : 0, exitBar);
-    rows += `line\t${open ? GREY : t[9]! > 0 ? GREEN : RED}\t12\t1\t0\n`;
-    lines.push(entryBar, t[3]!, exitBar, t[6]!);
+  for (let k = 0; k < drawn.length; k += TRADE_SIZE) {
+    const t = drawn.subarray(k, k + TRADE_SIZE);
+    rows += `line\t${t[13] === 0 ? GREY : t[9]! > 0 ? GREEN : RED}\t12\t1\t0\n`;
+    points.push(t[1]!, t[3]!, t[4]!, t[6]!);
   }
-  const meta = `pane\t0\nmark\t0\t${GREEN}\tLong\nmark\t1\t${RED}\tShort\nmark\t1\t${RED}\tClose\nmark\t0\t${GREEN}\tClose\n${rows}`;
-  const all = new Float64Array(4 * n + lines.length);
-  marks.forEach((m, i) => all.set(m, i * n));
-  all.set(lines, 4 * n);
-  return { meta, values: all };
+  for (const note of tradeNotes(drawn, n, bars.decimals)) {
+    // Past 1 a mark is an arrow, not a dot.
+    marks[(note.buy ? 0 : n) + note.bar] = 2;
+    rows += `label\t${note.pnl > 0 ? GREEN : RED}\t${note.buy ? GREEN : RED}\t${note.buy ? 1 : 0}\t${4 + Math.min(200, note.room)}\t1\t${note.lines.join('\x1f')}\n`;
+    points.push(note.bar, (note.buy ? bars.low : bars.high)[note.bar]!);
+  }
+  const values = new Float64Array(2 * n + points.length);
+  values.set(marks);
+  values.set(points, 2 * n);
+  return { meta: `pane\t0\nmark\t0\t${GREEN}\t\nmark\t1\t${RED}\t\n${rows}`, values };
 }
 
 /**

@@ -159,7 +159,7 @@ export function StrategyTester(props: TesterProps) {
         <button class="iconbtn" aria-label={tl('Copy a link to this strategy')} data-tip="Copy a link: this strategy and account, for anyone to test in their own browser" onClick={() => void share()}>
           <Icon name="link" size={13} />
         </button>
-        <button class="iconbtn" aria-label={tl('Close the strategy tester')} data-tip="Close the tester — the strategy is kept" onClick={() => props.onClose()}>
+        <button class="iconbtn" aria-label={tl('Close the strategy tester')} data-tip={props.state.draw ? 'Close the tester · its signals stay on the chart, the bin in its legend row takes them off' : 'Close the tester — the strategy is kept'} onClick={() => props.onClose()}>
           <Icon name="close" size={13} />
         </button>
       </header>

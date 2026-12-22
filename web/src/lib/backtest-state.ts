@@ -90,6 +90,8 @@ export interface BacktestState {
   inputs: number[];
   settings: BacktestSettings;
   draw: boolean;
+  /** Left on the chart with the tester closed, its trades drawn: set as it is closed, let go by its legend row. */
+  kept: boolean;
   /** Tested forward from this moment: the trades since are reported apart. */
   forwardFrom: number | null;
   /** A notice when the strategy enters or exits on a bar that just closed. */
@@ -144,6 +146,7 @@ export const defaultBacktest = (): BacktestState => ({
   inputs: [],
   settings: DEFAULT_SETTINGS(),
   draw: true,
+  kept: false,
   forwardFrom: null,
   alerts: false,
 });
@@ -216,6 +219,7 @@ export function readBacktest(raw: unknown): BacktestState | null {
     },
     draw: raw.draw !== false,
     forwardFrom: raw.forwardFrom === null || raw.forwardFrom === undefined ? null : num(raw.forwardFrom, 0, 0, 8.64e15) || null,
+    kept: raw.kept === true,
     alerts: raw.alerts === true,
   };
 }

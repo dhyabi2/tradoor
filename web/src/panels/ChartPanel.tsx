@@ -1336,10 +1336,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     if (k) patchPanel(id, { backtest: { ...(tester() ?? k.defaultBacktest()), ...patch } });
   };
   const toggleTester = () => {
-    void loadKit().then((k) => {
-      const t = tester();
-      patchPanel(id, { backtest: t ? { ...t, open: !t.open } : k.defaultBacktest() });
-    });
+    void loadKit().then((k) => patchPanel(id, { backtest: k.toggled(tester()) }));
   };
   /** The tester at work (lib/tester-run): started once its kit is in, in this chart's scope. */
   const run = createMemo(() => {
@@ -1366,7 +1363,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             exhausted={status().exhausted}
             precision={price()?.precision ?? 2}
             onChange={patchTester}
-            onClose={() => patchTester({ open: false })}
+            onClose={toggleTester}
             onShowSpan={(from, to) => send({ t: 'span', id: sid, from, to })}
             onOpenMarket={(m) => setPanelMarket(id, m)}
           />
@@ -1958,7 +1955,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       locked={chartView().lockIndicators}
       onToggle={() => toggleLayer(s.id)}
       // The strategy tester's rows: taken off by the tester, set in it.
-      onRemove={() => (s.id === 'bt' ? patchTester({ open: false, alerts: false }) : s.id === 'bt-trades' ? patchTester({ draw: false }) : removeStudy(s.id))}
+      onRemove={() => (s.id === 'bt' ? patchTester(btKit()!.OFF) : s.id === 'bt-trades' ? patchTester({ draw: false }) : removeStudy(s.id))}
       onSettings={() => (s.id.startsWith('bt') ? patchTester({ open: true, tab: 'strategy' }) : editStudy(s.id))}
       // VWAP levels are read off their labels: two dozen figures would fill the row.
       values={s.hidden || !shows(LEGEND.values) || s.id.startsWith('vwaplevels') ? [] : s.lines.filter((line) => !plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1)).off).map((line) => ({ color: line.color, text: () => legend()?.values[line.id] ?? '—' }))}

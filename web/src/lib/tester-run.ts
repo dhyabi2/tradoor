@@ -10,7 +10,7 @@ import { send } from '../engine/client';
 import type { BacktestResult, ChartBars, ChartStatus, StrategyRun } from '../engine/protocol';
 import { runOf } from './backtest';
 import { LiveBacktest, orderNotice } from './backtest-live';
-import type { BacktestState } from './backtest-state';
+import { defaultBacktest, type BacktestState } from './backtest-state';
 import { formulaOf } from './formulas';
 import { tfMs } from './timeframes';
 import { toast } from './toasts';
@@ -25,13 +25,19 @@ export interface TesterChart {
   status(): ChartStatus;
 }
 
+/** The tester opened or closed: closed, its signals stay on the chart where its trades are drawn. */
+export const toggled = (t: BacktestState | null): BacktestState => (t ? { ...t, open: !t.open, kept: t.draw } : defaultBacktest());
+/** Taken off the chart: closed, nothing kept, no notices. */
+export const OFF = { open: false, kept: false, alerts: false };
+
 export function runTester(c: TesterChart) {
   const [backtest, setBacktest] = createSignal<BacktestResult | null>(null);
-  // What the worker backtests: run while the tester is open, or its notices are on.
+  // What the worker backtests: run while the tester is open, its signals are kept on the chart, or its notices are on.
+  const runs = (t: BacktestState) => t.open || t.kept || t.alerts;
   const strategyRun = createMemo<StrategyRun | null>(
     () => {
       const t = c.tester();
-      return t && (t.open || t.alerts) ? runOf(t, c.market(), t.source === 'script' && t.script ? formulaOf(t.script) : undefined) : null;
+      return t && runs(t) ? runOf(t, c.market(), t.source === 'script' && t.script ? formulaOf(t.script) : undefined) : null;
     },
     null,
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
@@ -62,7 +68,7 @@ export function runTester(c: TesterChart) {
     const t = c.tester();
     const st = c.status();
     const { days, since } = t?.settings ?? { days: 0, since: 0 };
-    if (!t || !(t.open || t.alerts) || (days === 0 && since === 0) || st.loading || st.exhausted) return;
+    if (!t || !runs(t) || (days === 0 && since === 0) || st.loading || st.exhausted) return;
     // The whole history: as much as there is, to a run's most.
     const span = since > 0 ? Date.now() - since : days * 86_400_000;
     const need = days < 0 && since === 0 ? 100_000 : Math.min(100_000, Math.ceil(span / tfMs(c.timeframe())) + 300);

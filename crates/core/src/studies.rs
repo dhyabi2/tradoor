@@ -471,8 +471,8 @@ pub struct StudyMarker {
     pub plot: &'static str,
     /// A ring, not a disc.
     pub hollow: bool,
-    /// A fill's slim arrow, not a dot: its place in the bar's column, from 1; 0 for a dot.
-    pub arrow: u8,
+    /// A fill's slim arrow at the bar, not a dot.
+    pub arrow: bool,
     /// Where it sits, where not off the bar's high or low: a dot there and its text boxed beyond it.
     pub price: Option<f64>,
 }
@@ -573,7 +573,8 @@ pub struct ArtLabel {
     pub text_color: u32,
     /// 0 above, 1 below, 2 left of, 3 right of, 4 on its point.
     pub place: u8,
-    /// 0 tiny to 3 large.
+    /// 0 tiny to 3 large. Past 3 a trade's note, small: 4 and the bars to the next one on its side,
+    /// left out while it is wider than those; a line from `+` or `-` in `color`, from `@` as the axes' text.
     pub size: u8,
     /// Its text alone, no box.
     pub plain: bool,
@@ -790,7 +791,7 @@ fn supertrend(candles: &[Candle], spec: &StudySpec) -> (Vec<StudyLine>, Vec<Stud
         // The first bar with a stop has no trend before it to turn from.
         if trend != was && up_prev.is_some() {
             let buy = trend == 1;
-            markers.push(StudyMarker { time: c.open_time, above: !buy, text: (if buy { "Buy" } else { "Sell" }).to_string(), tone: Tone::Ink(if buy { ST_UP } else { ST_DOWN }), plot: if buy { "buy" } else { "sell" }, hollow: false, arrow: 0, price: Some(if buy { up } else { down }) });
+            markers.push(StudyMarker { time: c.open_time, above: !buy, text: (if buy { "Buy" } else { "Sell" }).to_string(), tone: Tone::Ink(if buy { ST_UP } else { ST_DOWN }), plot: if buy { "buy" } else { "sell" }, hollow: false, arrow: false, price: Some(if buy { up } else { down }) });
         }
         (up_prev, down_prev) = (Some(up), Some(down));
     }
@@ -893,7 +894,7 @@ fn moon_marks(candles: &[Candle]) -> Vec<StudyMarker> {
         .map(|(at, full)| {
             let i = candles.partition_point(|c| c.open_time <= at) - 1;
             let (plot, ink) = if full { ("full", "#f5efc8") } else { ("new", "#9aa0a6") };
-            StudyMarker { time: candles[i].open_time, above: full, text: String::new(), tone: Tone::Ink(ink), plot, hollow: !full, arrow: 0, price: None }
+            StudyMarker { time: candles[i].open_time, above: full, text: String::new(), tone: Tone::Ink(ink), plot, hollow: !full, arrow: false, price: None }
         })
         .collect()
 }
@@ -1479,7 +1480,7 @@ fn swing_map(candles: &[Candle], left: usize, right: usize) -> (Vec<StudyLine>, 
                 zigzag[prev.index + k] = Some(prev.price + (p.price - prev.price) * k as f64 / span as f64);
             }
         }
-        markers.push(StudyMarker { time: p.time, above: p.high, text, tone: if p.high { Tone::Bear } else { Tone::Bull }, plot: "labels", hollow: false, arrow: 0, price: None });
+        markers.push(StudyMarker { time: p.time, above: p.high, text, tone: if p.high { Tone::Bear } else { Tone::Bull }, plot: "labels", hollow: false, arrow: false, price: None });
     }
 
     let avg = |xs: &[f64]| (!xs.is_empty()).then(|| xs.iter().sum::<f64>() / xs.len() as f64);

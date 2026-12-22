@@ -376,11 +376,13 @@ them — a market order at the last trade, a resting limit order when a trade
 reaches it (as a maker; one priced through the market fills at once as a
 taker), a position's take profit and stop loss — liquidates by the mark, and
 settles funding when a funding time passes, so an account trades on with no
-browser open. One position a coin, Binance's one-way mode: an order the
-position's way adds at the average entry, the other way takes off, closes, or
-turns it around. Margin is isolated: a position's notional over its leverage
-(1 to 100, the coin's, set while it has no position or order), liquidated
-where what is left of that is the maintenance margin, and then lost whole.
+browser open. What one trade reaches fills price then time, as on an exchange:
+the price it met first, then the oldest there. One position a coin, Binance's
+one-way mode: an order the position's way adds at the average entry, the other
+way takes off, closes, or turns it around. Margin is isolated: a position's
+notional over its leverage (1 to 100, the coin's, set while it has no position
+or order), liquidated where what is left of that is the maintenance margin, and
+then lost whole.
 Every fill and close pays Binance's fees. A position from first fill to flat
 is a trade, the statistics' unit; a reset starts a new run at 100,000 and keeps
 the runs before. The view's chart is a chart panel outside the layout — its

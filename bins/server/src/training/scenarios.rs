@@ -430,3 +430,22 @@ async fn a_stop_limit_jumped_past_rests_at_its_limit_and_fills_there() {
     assert_eq!((r.get::<_, f64>(0), r.get::<_, bool>(1)), (148.5, false), "at its limit, as a maker");
     desk.audit("gap").await;
 }
+
+#[tokio::test]
+async fn orders_one_print_reaches_fill_price_then_time_however_their_rows_lie() {
+    let Some(pool) = database().await else { return };
+    let desk = Desk::new(pool, "queue", 1).await;
+    let me = desk.owners[0].clone();
+    desk.print("SOLUSDT", 150.0).await;
+    let mut ids = Vec::new();
+    for (qty, at) in [(1.0, 148.0), (2.0, 149.0), (3.0, 149.0)] {
+        ids.push(desk.rest(&me, "SOLUSDT", "limit", true, qty, at, None, false).await.unwrap());
+    }
+    let client = desk.pool.get().await.unwrap();
+    // Written again, a row goes behind the others in its table: a read with no order of its own gives it last.
+    client.execute("UPDATE training_order SET qty = qty WHERE id = $1", &[&ids[1]]).await.unwrap();
+    desk.print("SOLUSDT", 147.0).await;
+    let filled: Vec<i64> = client.query("SELECT oid FROM training_fill WHERE owner = $1 ORDER BY id", &[&me]).await.unwrap().iter().map(|r| r.get(0)).collect();
+    assert_eq!(filled, vec![ids[1], ids[2], ids[0]], "149 before 148, and the older of the two at 149 first");
+    desk.audit("queue").await;
+}

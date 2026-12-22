@@ -147,6 +147,18 @@ pub fn client(headers: &HeaderMap) -> Option<String> {
     })
 }
 
+/// The address as one visitor's: an IPv6 one by its first 64 bits, since a
+/// single connection is given all the rest to pick from.
+pub fn network(ip: &str) -> String {
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(v6) if v6.to_ipv4_mapped().is_none() => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        _ => ip.to_string(),
+    }
+}
+
 /// `429 Too Many Requests`, with how long to wait.
 pub fn too_many(what: &str) -> Response {
     let mut res = (StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({ "error": format!("too many {what}; wait a moment") }))).into_response();
@@ -208,6 +220,14 @@ mod tests {
         assert!(limits.hold("s", "other", 2).is_some());
         drop(a);
         assert!(limits.hold("s", "ip", 2).is_some());
+    }
+
+    #[test]
+    fn an_ipv6_visitor_is_its_first_64_bits() {
+        assert_eq!(network("2001:db8:1:2:aaaa::1"), network("2001:db8:1:2:bbbb::9"));
+        assert_ne!(network("2001:db8:1:2::1"), network("2001:db8:1:3::1"));
+        assert_eq!(network("203.0.113.9"), "203.0.113.9");
+        assert_ne!(network("::ffff:203.0.113.9"), network("::ffff:203.0.113.10"));
     }
 
     #[test]

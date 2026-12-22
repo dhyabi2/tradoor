@@ -20,6 +20,9 @@
 //! first, the key second. A server in local mode has one account, its owner's,
 //! and skips the account check.
 //!
+//! Ids are free to make up, so one address may only say so many are here: its
+//! pings a minute are limited, and more tightly the ids not yet seen today.
+//!
 //! For the page's graph, the most here at once in each five minutes is kept in
 //! `presence_sample` for a week: a count, never who.
 use std::collections::{HashMap, HashSet};
@@ -35,7 +38,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::api::{owner, ApiResult, AppState};
-use crate::limits::{self, Rate};
+use crate::limits::{self, Limits, Rate};
 
 /// On screen within this long counts as here now.
 const ONLINE_MS: i64 = 2 * 60_000;
@@ -54,6 +57,11 @@ const MIN_KEY: usize = 32;
 /// Wrong keys from one address, and from every address together.
 const WRONG_KEY: Rate = Rate { name: "admin-wrong", per_min: 3.0, burst: 10.0 };
 const WRONG_KEYS: Rate = Rate { name: "admin-wrong-all", per_min: 20.0, burst: 40.0 };
+/// Pings from one address: a browser sends one a minute, two at most, and a
+/// home, an office or a phone network may have many behind one address.
+const PINGS: Rate = Rate { name: "presence", per_min: 40.0, burst: 40.0 };
+/// Browsers from one address not seen before today.
+const NEW_BROWSERS: Rate = Rate { name: "presence-new", per_min: 1.0, burst: 30.0 };
 
 pub struct Presence {
     seen: Mutex<HashMap<String, i64>>,
@@ -132,6 +140,18 @@ impl Presence {
         {
             unwritten.push(hash(id));
         }
+    }
+
+    /// Whether this browser was already seen within a day, a restart included.
+    fn knows(&self, id: &str, now: i64) -> bool {
+        self.seen.lock().is_ok_and(|s| s.contains_key(id)) || self.day.lock().is_ok_and(|d| d.0 == now.div_euclid(DAY_MS) && d.1.contains(&hash(id)))
+    }
+
+    /// Whether a ping of `id` from `ip` is within its address's limits. With no
+    /// address (development) there is none, as in `limits`.
+    fn within(&self, limits: &Limits, ip: Option<&str>, id: &str, now: i64) -> bool {
+        let Some(from) = ip.map(limits::network) else { return true };
+        limits.take(PINGS, &from) && (self.knows(id, now) || limits.take(NEW_BROWSERS, &from))
     }
 
     /// `h` counted in `day`: true when it is new there. A later day starts the
@@ -318,11 +338,16 @@ fn now_ms() -> i64 {
 
 /// `POST /api/presence`: this browser has tradoor on screen. Answered with how
 /// many have it on screen now, for the count beside the messenger, and when
-/// tradoor's developer last wrote in it, for the dot on its button.
-pub async fn ping(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+/// tradoor's developer last wrote in it, for the dot on its button. Past its
+/// address's limits it is refused, and not counted.
+pub async fn ping(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     let id = owner(&headers)?;
-    state.presence.here(&id, now_ms());
-    Ok(Json(json!({ "online": state.presence.online().max(1), "dev": state.messenger.dev_at() })))
+    let now = now_ms();
+    if !state.presence.within(&state.limits, limits::client(&headers).as_deref(), &id, now) {
+        return Ok(limits::too_many("presence calls"));
+    }
+    state.presence.here(&id, now);
+    Ok(Json(json!({ "online": state.presence.online().max(1), "dev": state.messenger.dev_at() })).into_response())
 }
 
 /// The admin account's username: the only account the status page answers,
@@ -648,6 +673,32 @@ mod tests {
         let seen = p.seen.lock().unwrap();
         assert_eq!(seen.len(), MAX_BROWSERS);
         assert_eq!(seen.get("id0"), Some(&3), "one already held still counts");
+    }
+
+    #[test]
+    fn one_address_makes_up_only_so_many_browsers() {
+        let (p, limits, now) = (presence(None), Limits::default(), 20_000 * DAY_MS + 3_600_000);
+        let ping = |ip: Option<&str>, id: &str| {
+            let ok = p.within(&limits, ip, id, now);
+            if ok {
+                p.here(id, now);
+            }
+            ok
+        };
+        let a = Some("203.0.113.9");
+        let new = NEW_BROWSERS.burst as usize;
+        assert!((0..new).all(|i| ping(a, &format!("id{i}"))));
+        assert!(!ping(a, "one-more"), "its new browsers are spent");
+        assert_eq!(p.counts(now).online, new, "a refused one is not counted");
+        assert!(ping(a, "id0"), "a browser already seen is still heard");
+        assert!(ping(Some("203.0.113.10"), "one-more"), "another address has its own");
+        assert!((0..PINGS.burst as usize).any(|_| !ping(a, "id0")), "and its pings run out too");
+        assert!((0..100).all(|i| ping(None, &format!("dev{i}"))), "no address, no limit");
+
+        let after = presence(None);
+        after.mark(now.div_euclid(DAY_MS), hash("id0"));
+        assert!(after.knows("id0", now), "known from before a restart");
+        assert!(!after.knows("id0", now + DAY_MS));
     }
 
     #[test]

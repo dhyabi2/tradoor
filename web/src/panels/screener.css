@@ -27,7 +27,7 @@
 .scr-head button:hover, .scr-head button.on { color: var(--text); }
 .scr-head i { font-style: normal; font-size: .5625rem; color: var(--primary); }
 .scr-head .line { display: inline-flex; align-items: center; }
-.scr-body { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.scr-body { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; /* A sideways swipe goes on to the table. */ overscroll-behavior: auto none; }
 .scr-space { position: relative; }
 .scr-row { position: absolute; left: 0; right: 0; top: 0; height: 24px; cursor: pointer; user-select: none; contain: layout style; }
 .scr-row:hover { background: var(--surface-2); }

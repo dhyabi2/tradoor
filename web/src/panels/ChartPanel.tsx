@@ -2949,7 +2949,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                   <ScaleMenu
                     panel={props.panel}
                     auto={autoScale()}
-                    autoScale={() => send({ t: 'autoScale', id: sid })}
+                    autoScale={(on) => send({ t: 'autoScale', id: sid, on })}
                     pick={(patch) => patchPanel(id, patch)}
                     close={() => setMenu(null)}
                   />
@@ -3055,7 +3055,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 <Show when={!autoScale()}>
                   <button
                     onClick={() => {
-                      send({ t: 'autoScale', id: sid });
+                      send({ t: 'autoScale', id: sid, on: true });
                       setMenu(null);
                     }}
                   >
@@ -3294,8 +3294,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         <button
           class="tb"
           classList={{ on: autoScale() }}
-          data-tip="Auto scale — the price axis follows the bars on screen. Dragging the chart up or down, or dragging the price axis, turns it off; click to turn it back on."
-          onClick={() => send({ t: 'autoScale', id: sid })}
+          data-tip="Auto scale — the price axis follows the bars on screen, while you pan too. Click to turn it on or off; scaling the price axis by hand turns it off."
+          aria-pressed={autoScale()}
+          onClick={() => send({ t: 'autoScale', id: sid, on: !autoScale() })}
         >
           <span>AUTO</span>
         </button>

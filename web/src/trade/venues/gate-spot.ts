@@ -12,7 +12,7 @@
  * guard: Gate's own market buy takes its size in USDT, and this way both
  * sides take coins.
  */
-import { BROKER } from '../broker';
+import { PARTNER } from '../partner';
 import { baseOf, spotPair, type Books, type Fill, type Holding, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder } from '../protocol';
 import { guard, marketBound, num, SPOT_REDUCE, spotRefusal, throttle, TF_MS, type Candle, type Child } from './common';
 import { hmac512hex } from './rest';
@@ -489,7 +489,7 @@ export class GateSpot {
       this.waiting.set(id, resolve);
       setTimeout(() => this.waiting.delete(id) && resolve({ header: { status: 'timeout' }, data: { errs: { message: 'Gate did not answer in 10 s: check the order before sending it again' } } }), 10_000);
     });
-    this.ws.send(JSON.stringify({ time, channel, event: 'api', payload: { req_id: id, timestamp: String(time), api_key: c.k, signature, req_param: param, ...(channel === 'spot.order_place' ? { req_header: { 'X-Gate-Channel-Id': BROKER.gate } } : {}) } }));
+    this.ws.send(JSON.stringify({ time, channel, event: 'api', payload: { req_id: id, timestamp: String(time), api_key: c.k, signature, req_param: param, ...(channel === 'spot.order_place' ? { req_header: { 'X-Gate-Channel-Id': PARTNER.gate } } : {}) } }));
     const m = await reply;
     return String(m.header?.status) === '200' ? null : spotWords(m.data?.errs?.label, m.data?.errs?.message);
   }

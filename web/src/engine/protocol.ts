@@ -384,7 +384,7 @@ export type ToWorker =
   | { t: 'replayAt'; id: string; at: number | null; keepView?: boolean }
   | { t: 'selected'; id: string; value: number | null }
   | { t: 'resetView'; id: string }
-  | { t: 'autoScale'; id: string }
+  | { t: 'autoScale'; id: string; on: boolean }
   | { t: 'range'; id: string; days: number | null }
   /** The bars from `from` to `to` (ms) fill the plot. */
   | { t: 'span'; id: string; from: number; to: number }

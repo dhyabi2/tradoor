@@ -97,9 +97,6 @@ const CLICK_SLOP: f32 = 5.0;
 const TAP_SLOP: f32 = 12.0;
 /// How near an anchor handle counts as grabbing it.
 const HANDLE_HIT: f32 = 9.0;
-/// How far a drag must move vertically before it takes an autoscaled pane's
-/// price axis over, so a sideways pan with a shaky hand keeps autoscale.
-const VERTICAL_PAN_SLOP: f32 = 24.0;
 const HIT_TOLERANCE: f32 = 8.0;
 /// A weak magnet takes a bar's open, high, low or close within this many pixels.
 const MAGNET_PX: f32 = 14.0;
@@ -471,9 +468,8 @@ struct PaneView {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
     None,
-    /// Pressed on a plot. It is a click until it moves past the slop, then a pan;
-    /// `price_pan` once the pane's price follows the pointer too.
-    Press { start: (f32, f32), last_x: f32, last_y: f32, pane: usize, panning: bool, price_pan: bool },
+    /// Pressed on a plot. It is a click until it moves past the slop, then a pan.
+    Press { start: (f32, f32), last_x: f32, last_y: f32, pane: usize, panning: bool },
     PriceAxis { pane: usize, last_y: f32 },
     TimeAxis { last_x: f32 },
     Separator { lower: usize, last_y: f32 },
@@ -4547,18 +4543,15 @@ impl Chart {
             self.crosshair = Some((x, y));
         }
         match self.drag {
-            Drag::Press { start, last_x, last_y, pane, panning, price_pan } => {
+            Drag::Press { start, last_x, last_y, pane, panning } => {
                 if self.tool.is_none() && (panning || (x - start.0).hypot(y - start.1) > self.slop()) {
                     self.time.pan(f64::from(x - last_x));
-                    // Price follows too: at once on a pane already scaled by hand,
-                    // and on an autoscaled one when the drag is clearly vertical.
-                    let follow = price_pan || !self.pane_auto(pane) || (y - start.1).abs() > VERTICAL_PAN_SLOP;
-                    if follow {
-                        // The first step covers the whole drag so far, keeping the
-                        // grabbed price under the pointer.
-                        self.pan_price(pane, if price_pan { y - last_y } else { y - start.1 });
+                    // Price follows on a pane scaled by hand. An autoscaled one keeps
+                    // fitting the bars: only its axis and the Auto button end that.
+                    if !self.pane_auto(pane) {
+                        self.pan_price(pane, y - last_y);
                     }
-                    self.drag = Drag::Press { start, last_x: x, last_y: y, pane, panning: true, price_pan: follow };
+                    self.drag = Drag::Press { start, last_x: x, last_y: y, pane, panning: true };
                 }
             }
             Drag::PriceAxis { pane, last_y } => {
@@ -4690,7 +4683,7 @@ impl Chart {
                 } else if let Some(id) = self.drawing_at(x, y).filter(|id| self.selected == Some(*id)) {
                     Drag::Shape { id, last: (x, y), moved: false }
                 } else {
-                    Drag::Press { start: (x, y), last_x: x, last_y: y, pane: p, panning: false, price_pan: false }
+                    Drag::Press { start: (x, y), last_x: x, last_y: y, pane: p, panning: false }
                 }
             }
             // With a tool armed, a drag places its anchors in one gesture, in the pane it starts in.
@@ -4703,7 +4696,7 @@ impl Chart {
                     _ => Drag::None,
                 }
             }
-            Zone::Plot(p) => Drag::Press { start: (x, y), last_x: x, last_y: y, pane: p, panning: false, price_pan: false },
+            Zone::Plot(p) => Drag::Press { start: (x, y), last_x: x, last_y: y, pane: p, panning: false },
             _ => Drag::None,
         };
         self.cursor = self.cursor_for(x, y);
@@ -5065,8 +5058,12 @@ impl Chart {
         self.pane_state.values().all(|s| s.auto)
     }
 
-    /// Every pane back to following the bars on screen, keeping heights and margins.
-    pub fn set_auto_scale(&mut self) {
+    /// On: every pane back to following the bars on screen, keeping heights and margins.
+    /// Off: the price pane stays at the prices it shows.
+    pub fn set_auto_scale(&mut self, on: bool) {
+        if !on {
+            return self.set_manual(0, |_| {});
+        }
         let was = self.auto_scale();
         for state in self.pane_state.values_mut() {
             state.auto = true;
@@ -6477,29 +6474,48 @@ mod tests {
     }
 
     #[test]
-    fn dragging_up_or_down_moves_price_and_turns_autoscale_off() {
+    fn a_drag_keeps_autoscale_and_moves_price_only_once_it_is_off() {
         let mut c = chart();
-        let grabbed = c.panes[0].scale.price(200.0);
-        c.pointer_down(500.0, 200.0, 0);
-        c.pointer_move(505.0, 204.0);
-        c.pointer_move(510.0, 210.0);
-        assert!(c.auto_scale(), "a sideways pan keeps autoscale");
-        c.pointer_move(510.0, 260.0);
-        c.pointer_up(510.0, 260.0);
-        assert!(!c.auto_scale());
-        assert!((c.panes[0].scale.price(260.0) - grabbed).abs() < 1e-6, "the grabbed price stays under the pointer");
-        assert!(c.take_events().contains(&Event::AutoScaleChanged(false)));
+        for touch in [false, true] {
+            c.set_touch(touch);
+            let left = c.time.visible().0;
+            c.pointer_down(500.0, 200.0, 0);
+            c.pointer_move(560.0, 300.0);
+            c.pointer_move(620.0, 80.0);
+            c.pointer_up(620.0, 80.0);
+            assert!(c.auto_scale(), "a drag, however steep, keeps autoscale");
+            assert!(c.time.visible().0 < left, "and pans time");
+        }
+        assert!(!c.take_events().iter().any(|e| matches!(e, Event::AutoScaleChanged(_))));
+        c.set_touch(false);
+
+        // The button turns it off where the prices stand, and the bars no longer move them.
+        c.render(1_800_000_000_000);
         let range = c.panes[0].scale.range;
+        c.set_auto_scale(false);
+        assert!(!c.auto_scale());
+        assert_eq!(c.take_events(), vec![Event::AutoScaleChanged(false)]);
+        c.time.pan(200.0);
         c.render(1_800_000_000_000);
         assert_eq!(c.panes[0].scale.range, range, "a range set by hand survives a frame");
 
-        c.set_auto_scale();
+        // Now a drag moves price too, the grabbed one under the pointer.
+        let grabbed = c.panes[0].scale.price(200.0);
+        c.pointer_down(500.0, 200.0, 0);
+        c.pointer_move(505.0, 204.0);
+        c.pointer_move(510.0, 260.0);
+        c.pointer_up(510.0, 260.0);
+        assert!((c.panes[0].scale.price(260.0) - grabbed).abs() < 1e-6, "the grabbed price stays under the pointer");
+
+        c.set_auto_scale(true);
         assert!(c.auto_scale());
         assert_eq!(c.take_events(), vec![Event::AutoScaleChanged(true)]);
 
-        c.pointer_down(500.0, 200.0, 0);
-        c.pointer_move(500.0, 300.0);
-        c.pointer_up(500.0, 300.0);
+        // The axis turns it off, and new bars start with it on.
+        let axis_x = c.plot_width() + 10.0;
+        c.pointer_down(axis_x, 200.0, 0);
+        c.pointer_move(axis_x, 260.0);
+        c.pointer_up(axis_x, 260.0);
         assert!(!c.auto_scale());
         c.set_candles(Vec::new());
         c.render(1_800_000_000_000);

@@ -19,10 +19,10 @@
  * symbol alone does not say (BTCUSDT is both). It takes market and limit
  * orders; what the account owns is its `holdings`.
  *
- * Every order carries tradoor's broker code: `apiCode` on the socket (see
- * `../broker.ts`), `X-CHANNEL-API-CODE` added by the server on REST.
+ * Every order carries tradoor's partner code: `apiCode` on the socket (see
+ * `../partner.ts`), `X-CHANNEL-API-CODE` added by the server on REST.
  */
-import { BROKER } from '../broker';
+import { PARTNER } from '../partner';
 import { baseOf, isSpot, spotPair, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
 import { carry, hmac256b64, queryOf } from './rest';
@@ -979,7 +979,7 @@ export class BitgetConn implements Conn {
   // ---- requests over the private socket ----
 
   /** One request: its answer, or Bitget's refusal in words. A request is never sent twice. */
-  private async request(topic: string, args: object[], broker: boolean, coin = ''): Promise<{ error: string | null; data: any }> {
+  private async request(topic: string, args: object[], partner: boolean, coin = ''): Promise<{ error: string | null; data: any }> {
     if (this.ref.mode !== 'trade') return { error: 'Watching only: this account has no API key', data: null };
     if (this.stopped) this.subscribe();
     // The socket if it is logged in, or is within 100 ms; else REST, through tradoor's server. Never both: a request sent on the socket is not sent again.
@@ -990,7 +990,7 @@ export class BitgetConn implements Conn {
       this.waiting.set(id, resolve);
       setTimeout(() => this.waiting.delete(id) && resolve({ event: 'error', code: 'timeout', msg: 'Bitget did not answer in 10 s: check the order before sending it again' }), 10_000);
     });
-    this.ws!.send(JSON.stringify({ op: 'trade', id, category: wsCategoryOf(coin), topic, args, ...(broker ? { apiCode: BROKER.bitget } : {}) }));
+    this.ws!.send(JSON.stringify({ op: 'trade', id, category: wsCategoryOf(coin), topic, args, ...(partner ? { apiCode: PARTNER.bitget } : {}) }));
     const m = await reply;
     if (m.event === 'error' || String(m.code) !== '0') return { error: refusal(m.code, m.msg), data: m.args };
     // A batch answers per order: the first refusal is the batch's.
@@ -1019,10 +1019,10 @@ export class BitgetConn implements Conn {
 
   /** A request noted in the activity: sent, then how it went. */
   /** `coin`: whose market it is for, a perpetual's or spot's; a perpetual's when it is not said. */
-  private async run(what: string, topic: string, args: object[], broker: boolean, quiet = false, coin = ''): Promise<string | null> {
+  private async run(what: string, topic: string, args: object[], partner: boolean, quiet = false, coin = ''): Promise<string | null> {
     const note = quiet ? () => {} : this.hub.env.activity(this.ref.id, what);
     note('sent', '');
-    const r = await this.request(topic, args, broker, coin);
+    const r = await this.request(topic, args, partner, coin);
     note(r.error ? 'refused' : 'ok', r.error ?? 'accepted');
     return r.error;
   }

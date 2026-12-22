@@ -1,5 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert';
-import { BROKER } from '../broker.ts';
+import { PARTNER } from '../partner.ts';
 import { VENUE_INFO } from '../protocol.ts';
 import { apiSignText, decimals, restSignText } from './gate.ts';
 import { hmac512hex, queryOf } from './rest.ts';
@@ -20,8 +20,8 @@ Deno.test('a REST request signs its path, sorted query and body hash', async () 
   assertEquals(await hmac512hex('secret123', get), 'd2c2d2a7e387cfebb7d358067ca57f21e915b738c6d3da9b060e9b9d645fbdabf42e3caa3e512605929ef5d3c1f2747c1d8de662105b8baf34cae723985a7ff7');
 });
 
-Deno.test("Gate's orders carry tradoor's broker id", () => {
-  assertEquals(BROKER.gate, 'tradoortradoor');
+Deno.test("Gate's orders carry tradoor's partner id", () => {
+  assertEquals(PARTNER.gate, 'tradoortradoor');
   assertEquals(VENUE_INFO.gate.chart, 'gate-perp');
   assertEquals(VENUE_INFO.gate.connect, 'apiKey');
   assertEquals(VENUE_INFO.gate.passphrase, undefined);

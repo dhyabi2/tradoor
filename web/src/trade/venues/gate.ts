@@ -15,13 +15,13 @@
  *
  * Sizes are whole contracts on Gate (BTC's is 0.0001 BTC); tradoor speaks in
  * coins and turns them into contracts here. Every order carries tradoor's
- * broker id, `X-Gate-Channel-Id`: in the socket's `req_header`, and added by
+ * partner id, `X-Gate-Channel-Id`: in the socket's `req_header`, and added by
  * the server on REST.
  *
  * Its spot markets are `gate-spot.ts`'s: whatever is asked of a pair
  * (`BTC/USDT`) goes there, and its orders, fills and coins join the account's.
  */
-import { BROKER } from '../broker';
+import { PARTNER } from '../partner';
 import { baseOf, isSpot, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
 import { childOf, emptyState, Follows, guard, isPartial, num, partialSize, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type Conn, type Env, type Hub } from './common';
@@ -891,7 +891,7 @@ export class GateConn implements Conn {
       this.waiting.set(id, resolve);
       setTimeout(() => this.waiting.delete(id) && resolve({ header: { status: 'timeout' }, data: { errs: { message: 'Gate did not answer in 10 s: check the order before sending it again' } } }), 10_000);
     });
-    const payload = { req_id: id, timestamp: String(time), api_key: c.k, signature: await hmac512hex(c.s, apiSignText(channel, param, time)), req_param: param, ...(channel === 'futures.order_place' ? { req_header: { 'X-Gate-Channel-Id': BROKER.gate } } : {}) };
+    const payload = { req_id: id, timestamp: String(time), api_key: c.k, signature: await hmac512hex(c.s, apiSignText(channel, param, time)), req_param: param, ...(channel === 'futures.order_place' ? { req_header: { 'X-Gate-Channel-Id': PARTNER.gate } } : {}) };
     this.ws!.send(JSON.stringify({ time, channel, event: 'api', payload }));
     const m = await reply;
     if (String(m.header?.status) === '200') return null;

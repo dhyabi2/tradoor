@@ -418,7 +418,7 @@ function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void; o
       <button class="om-primary" disabled={busy() || !apiKey().trim() || !secret().trim() || (!!info().passphrase && !passphrase())} onClick={() => void connect()}>
         {busy() ? tl('Checking the key…') : tl('Connect the key')}
       </button>
-      <p class="dim om-note">{tl('The key is kept in this browser, sealed, and never sent to tradoor. tradoor places, changes and cancels orders with it, and has no way to move funds.')}</p>
+      <p class="dim om-note">{tl("The secret key stays sealed in this browser and is never sent to tradoor. The API key (for Bitget, its passphrase too) goes with each request through tradoor's server, which keeps neither. tradoor places, changes and cancels orders with the key, and has no way to move funds.")}</p>
       <Show when={error()}>
         <p class="warn om-note">▲ {error()}</p>
       </Show>
@@ -445,7 +445,7 @@ export function Vault() {
   return (
     <div class="om-set">
       <Group title="How the keys are kept">
-      <Line title="In this browser only" desc="Every API key and wallet key stays in this browser. tradoor's server never receives one and has no way to. Each is kept under layers of encryption:" stack>
+      <Line title="In this browser only" desc="Every secret key and wallet key stays in this browser; tradoor's server never receives one. Bitget and Gate take no orders straight from a web page, so requests signed here pass through tradoor's server with the API key and, for Bitget, its passphrase; it keeps neither. Each key is kept here under layers of encryption:" stack>
       <ol class="om-layers">
         <li class="on">
           <b>{tl('Its own key')}</b> — {tl('AES-256-GCM, made for that key alone')}
@@ -539,7 +539,7 @@ export function Vault() {
           <li>
             {rich('{0} holds this browser’s key as a locked {1}: not even DevTools can show its bytes.', <b>wrap</b>, <code>CryptoKey</code>)}
           </li>
-          <li>{tl('Nothing of it is on tradoor’s server: the Network tab shows the keys never sent, only signed orders to the exchange.')}</li>
+          <li>{tl('None of these keys is kept on tradoor’s server. The Network tab shows what is sent: signed requests, which carry the API key and, for Bitget, its passphrase, but never a secret or wallet key.')}</li>
         </ol>
         <p class="warn">{rich('Delete nothing there: without {0}, every key kept here is gone for good. Remove accounts from this page instead.', <b>wrap</b>)}</p>
       </details>

@@ -347,8 +347,8 @@ impl ChartEngine {
         self.chart.set_view_default(Some((spacing, right)));
     }
 
-    pub fn set_auto_scale(&mut self) {
-        self.chart.set_auto_scale();
+    pub fn set_auto_scale(&mut self, on: bool) {
+        self.chart.set_auto_scale(on);
     }
 
     /// NaN shows every bar.

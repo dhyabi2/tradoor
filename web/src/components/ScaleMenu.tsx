@@ -3,20 +3,20 @@ import { keyLabel } from '../lib/keys';
 import { tl } from '../lib/i18n';
 import type { ChartPanelState } from '../workspace/model';
 
-export default function ScaleMenu(props: { panel: ChartPanelState; auto: boolean; autoScale(): void; pick(patch: Partial<ChartPanelState>): void; close(): void }) {
+export default function ScaleMenu(props: { panel: ChartPanelState; auto: boolean; autoScale(on: boolean): void; pick(patch: Partial<ChartPanelState>): void; close(): void }) {
   const pick = (patch: Partial<ChartPanelState>) => {
     props.pick(patch);
     props.close();
   };
   const fit = () => {
-    if (!props.auto) props.autoScale();
+    props.autoScale(!props.auto);
     props.close();
   };
   return (
     <>
       <button
         onClick={() => {
-          props.autoScale();
+          props.autoScale(true);
           props.close();
         }}
       >

@@ -5,7 +5,7 @@
  * out as the same request, whatever changes around it. Fields as Gate's futures API v4 names them.
  */
 import { assert, assertEquals } from 'jsr:@std/assert';
-import { BROKER } from '../broker.ts';
+import { PARTNER } from '../partner.ts';
 import { DEFAULT_GUARDS, type AccountRef, type AccountState, type OpenOrder, type OrderRequest } from '../protocol.ts';
 import { FLATTEN_AT_ONCE, GateConn } from './gate.ts';
 
@@ -119,7 +119,7 @@ test("a limit buy goes on the socket as futures.order_place, signed, with tradoo
   const { c, sent, req } = conn();
   assertEquals(await c.place(order({ price: 44_000.06, size: 0.01234 })), null);
   const m = sent[0];
-  assertEquals([m.channel, m.event, m.payload.api_key, m.payload.req_header], ['futures.order_place', 'api', 'k', { 'X-Gate-Channel-Id': BROKER.gate }]);
+  assertEquals([m.channel, m.event, m.payload.api_key, m.payload.req_header], ['futures.order_place', 'api', 'k', { 'X-Gate-Channel-Id': PARTNER.gate }]);
   assert(/^[0-9a-f]{128}$/.test(m.payload.signature));
   const { text, ...o } = req(0);
   assert(/^t-td[0-9a-z]+$/.test(text) && text.length <= 30);
@@ -270,7 +270,7 @@ test("every order tradoor places on Gate's socket carries its channel id: an ent
   await c.childPlace([kid('t-a', 44_000), kid('t-b', 43_900, true)], 'Scale');
   const placing = sent.filter((m) => m.channel === 'futures.order_place');
   assertEquals(placing.length, 5);
-  for (const m of placing) assertEquals(m.payload.req_header, { 'X-Gate-Channel-Id': BROKER.gate });
+  for (const m of placing) assertEquals(m.payload.req_header, { 'X-Gate-Channel-Id': PARTNER.gate });
 });
 
 test('watching only: nothing is sent', async () => {

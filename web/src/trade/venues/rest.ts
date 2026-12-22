@@ -3,7 +3,7 @@
  * no wasm) and tradoor's relay to their private REST APIs, which refuse
  * browsers. A request is signed here, in the worker, and only carried by the
  * server (`/api/trade/{exchange}`, bins/server/src/trade_relay.rs), which adds
- * tradoor's broker code and never sees a secret.
+ * tradoor's partner code and never sees a secret.
  */
 import type { Env } from './common';
 

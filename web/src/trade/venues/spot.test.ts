@@ -4,7 +4,7 @@
  * of the same name, and an order must go out to the spot market, in coins, with no leverage about it.
  */
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert';
-import { BROKER } from '../broker.ts';
+import { PARTNER } from '../partner.ts';
 import { baseOf, DEFAULT_GUARDS, isSpot, spotPair, type AccountRef, type AccountState, type OrderRequest } from '../protocol.ts';
 import { BitgetConn } from './bitget.ts';
 import { GateConn } from './gate.ts';
@@ -103,7 +103,7 @@ test('Bitget: a spot limit goes to the spot category, in coins, with no side of 
   const { c, sent } = bitget();
   assertEquals(await c.place(buy({ size: 0.0123456789, tif: 'Alo' })), null);
   const m = sent[0];
-  assertEquals([m.category, m.topic, m.apiCode], ['spot', 'place-order', BROKER.bitget]);
+  assertEquals([m.category, m.topic, m.apiCode], ['spot', 'place-order', PARTNER.bitget]);
   const { clientOid, ...o } = m.args[0];
   assert(clientOid.startsWith('td'));
   assertEquals(o, { symbol: 'BTCUSDT', side: 'buy', qty: '0.012345', orderType: 'limit', price: '44000.00', timeInForce: 'post_only' });
@@ -189,7 +189,7 @@ test("Gate: a spot limit and a market sell go out on spot's socket in coins, non
   assertEquals(await c.place(buy({ size: 0.0123456, tif: 'Alo' })), null);
   assertEquals(await c.place(buy({ kind: 'market', price: undefined, buy: false })), null);
   const [a, b] = sent.map((m) => m.payload.req_param);
-  assertEquals([sent[0].channel, sent[0].payload.req_header], ['spot.order_place', { 'X-Gate-Channel-Id': BROKER.gate }]);
+  assertEquals([sent[0].channel, sent[0].payload.req_header], ['spot.order_place', { 'X-Gate-Channel-Id': PARTNER.gate }]);
   assert(/^[0-9a-f]{128}$/.test(sent[0].payload.signature) && /^t-td/.test(a.text) && a.text !== b.text);
   delete a.text, delete b.text;
   assertEquals(a, { currency_pair: 'BTC_USDT', type: 'limit', side: 'buy', amount: '0.01234', price: '44000.0', time_in_force: 'poc' });

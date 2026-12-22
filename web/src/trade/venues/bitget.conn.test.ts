@@ -5,7 +5,7 @@
  * whatever changes around it (algos, tickets, chart). The pushes are in the fields of Bitget's UTA (API v3).
  */
 import { assert, assertEquals } from 'jsr:@std/assert';
-import { BROKER } from '../broker.ts';
+import { PARTNER } from '../partner.ts';
 import { DEFAULT_GUARDS, type AccountRef, type OrderRequest } from '../protocol.ts';
 import { BitgetConn } from './bitget.ts';
 
@@ -130,12 +130,12 @@ test('a partial stop is a part of the position, not the whole one', () => {
 
 // ---- what tradoor sends ----
 
-test("a limit buy goes on the socket as Bitget's place-order, with tradoor's broker code", async () => {
+test("a limit buy goes on the socket as Bitget's place-order, with tradoor's partner code", async () => {
   const { c, sent } = conn();
   assertEquals(await c.place(order({ price: 44_000.06, size: 0.01234 })), null);
   assertEquals(sent.length, 1);
   const { args, ...m } = sent[0];
-  assertEquals({ ...m, id: undefined }, { op: 'trade', id: undefined, category: 'usdt-futures', topic: 'place-order', apiCode: BROKER.bitget });
+  assertEquals({ ...m, id: undefined }, { op: 'trade', id: undefined, category: 'usdt-futures', topic: 'place-order', apiCode: PARTNER.bitget });
   const { clientOid, ...o } = args[0];
   assert(/^td[0-9a-z]+$/.test(clientOid) && clientOid.length <= 32);
   // The size rounded down to the step, never up; the price to the tick.
@@ -258,7 +258,7 @@ test("an algo's order reads back from what Bitget pushes: open, then filled at i
   assertEquals([s.open, s.filled, s.known, Math.round(s.avg * 100) / 100], [false, 0.01, true, 43_994]);
 });
 
-test("every order tradoor places on Bitget carries its broker code: an entry of each kind and an algo's, alone or in a batch", async () => {
+test("every order tradoor places on Bitget carries its partner code: an entry of each kind and an algo's, alone or in a batch", async () => {
   const { c, sent } = conn();
   const kid = (id: string, price: number, reduceOnly = false) => ({ id, coin: 'BTC', buy: true, size: 0.002, price, tif: 'Gtc' as const, reduceOnly });
   await c.place(order({}));
@@ -268,7 +268,7 @@ test("every order tradoor places on Bitget carries its broker code: an entry of 
   await c.childPlace([kid('c', 44_000, true)], 'Close');
   const placing = sent.filter((m) => m.topic === 'place-order' || m.topic === 'batch-place');
   assertEquals(placing.length, 5);
-  for (const m of placing) assertEquals(m.apiCode, BROKER.bitget, m.topic);
+  for (const m of placing) assertEquals(m.apiCode, PARTNER.bitget, m.topic);
 });
 
 test('watching only: nothing is sent', async () => {

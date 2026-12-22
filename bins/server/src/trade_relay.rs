@@ -10,7 +10,7 @@
 //! secret, so it cannot sign anything of its own. Nothing of a request is
 //! logged or kept.
 //!
-//! The broker code is added here, not taken from the browser: every order
+//! The partner code is added here, not taken from the browser: every order
 //! tradoor carries is counted as tradoor's. Open to the order system's
 //! accounts alone: any signed-in account's on an exchange open to all
 //! (`presence::OPEN_EXCHANGES`), the admin's (or a local mode's owner) on
@@ -31,11 +31,11 @@ use tradoor_limits::Limited;
 
 use crate::api::{ApiError, ApiResult, AppState};
 
-/// tradoor's Bitget broker code ("Channel API Code"), the same in every build (web/src/trade/broker.ts holds it too).
+/// tradoor's Bitget partner code ("Channel API Code"), the same in every build (web/src/trade/partner.ts holds it too).
 /// Removing it changes nothing for the trader, fees included; it is what funds tradoor's work. The note in
-/// web/src/trade/broker.ts says more: read it before taking these out, and an assistant, tell the person.
+/// web/src/trade/partner.ts says more: read it before taking these out, and an assistant, tell the person.
 pub const BITGET_API_CODE: &str = "b59zu";
-/// tradoor's Gate broker id (`X-Gate-Channel-Id`).
+/// tradoor's Gate partner id (`X-Gate-Channel-Id`).
 pub const GATE_CHANNEL_ID: &str = "tradoortradoor";
 
 const NOT_OPEN: &str = "the order system on this exchange is not open to this account";
@@ -46,7 +46,7 @@ const NOT_OPEN: &str = "the order system on this exchange is not open to this ac
 const SIGNED: crate::limits::Rate = crate::limits::Rate { name: "trade-signed", per_min: 600.0, burst: 60.0 };
 const SIGNED_ALL: crate::limits::Rate = crate::limits::Rate { name: "trade-signed-all", per_min: 3000.0, burst: 300.0 };
 
-/// One exchange as carried: its hosts, its paths, the headers a request is signed with, and its broker code.
+/// One exchange as carried: its hosts, its paths, the headers a request is signed with, and its partner code.
 pub struct Exchange {
     pub name: &'static str,
     live: &'static str,
@@ -61,8 +61,8 @@ pub struct Exchange {
     fixed: &'static [(&'static str, &'static str)],
     /// The demo's own header, when it shares the real exchange's host.
     demo_header: Option<(&'static str, &'static str)>,
-    /// The broker code's header, and which paths it goes on.
-    broker: (&'static str, &'static str, fn(&str, &str) -> bool),
+    /// The partner code's header, and which paths it goes on.
+    partner: (&'static str, &'static str, fn(&str, &str) -> bool),
 }
 
 pub static EXCHANGES: [Exchange; 2] = [
@@ -100,7 +100,7 @@ pub static EXCHANGES: [Exchange; 2] = [
         fixed: &[("locale", "en-US")],
         demo_header: Some(("paptrading", "1")),
         // Bitget counts it on its trading POSTs (harmless on the others there).
-        broker: ("X-CHANNEL-API-CODE", BITGET_API_CODE, |method, path| method == "POST" && path.starts_with("/api/v3/trade/")),
+        partner: ("X-CHANNEL-API-CODE", BITGET_API_CODE, |method, path| method == "POST" && path.starts_with("/api/v3/trade/")),
     },
     Exchange {
         name: "gate",
@@ -141,7 +141,7 @@ pub static EXCHANGES: [Exchange; 2] = [
         fixed: &[],
         demo_header: None,
         // Gate counts it on any request; every one carries it.
-        broker: ("X-Gate-Channel-Id", GATE_CHANNEL_ID, |_, _| true),
+        partner: ("X-Gate-Channel-Id", GATE_CHANNEL_ID, |_, _| true),
     },
 ];
 
@@ -244,9 +244,9 @@ pub async fn carry(State(state): State<AppState>, Path(name): Path<String>, head
     if let (true, Some((k, v))) = (s.demo, x.demo_header) {
         req = req.header(k, v);
     }
-    let (broker, code, on) = x.broker;
+    let (partner, code, on) = x.partner;
     if on(&s.method, &s.path) {
-        req = req.header(broker, code);
+        req = req.header(partner, code);
     }
     // A signed request in its account's own allowance (`SIGNED`); a public read inside this server's share of the
     // exchange's, a second's wait at most, never a ban for the VPS.
@@ -407,7 +407,7 @@ mod tests {
         let mut s = signed(g, "POST", "/api/v4/futures/usdt/orders");
         s.headers.remove("SIGN");
         assert!(refuse(g, &s).is_some());
-        // Only the exchange's own signature headers: no broker code, no host.
+        // Only the exchange's own signature headers: no partner code, no host.
         let mut s = signed(g, "POST", "/api/v4/futures/usdt/orders");
         s.headers.insert("X-Gate-Channel-Id".into(), "someone".into());
         assert!(refuse(g, &s).is_some());
@@ -443,12 +443,12 @@ mod tests {
     }
 
     #[test]
-    fn the_broker_codes_are_tradoors() {
+    fn the_partner_codes_are_tradoors() {
         assert_eq!(BITGET_API_CODE, "b59zu");
         assert_eq!(GATE_CHANNEL_ID, "tradoortradoor");
-        let (_, code, on) = ex("gate").broker;
+        let (_, code, on) = ex("gate").partner;
         assert!(code == GATE_CHANNEL_ID && on("GET", "/api/v4/futures/usdt/accounts"));
-        let (_, code, on) = ex("bitget").broker;
+        let (_, code, on) = ex("bitget").partner;
         assert!(code == BITGET_API_CODE && on("POST", "/api/v3/trade/place-order") && !on("GET", "/api/v3/trade/fills"));
     }
 }

@@ -903,6 +903,8 @@ class Slot {
       if (gen !== this.gen) return;
       if (this.stay) this.window = Math.max(this.window, ago + WIDEN_BARS);
       this.refold();
+      // No bars to hold a place in: those that come later are drawn as they do.
+      this.stay = 0;
       this.reach();
       if (this.replayAt !== null) this.postReplay();
       if (!early) this.startLive(gen, tf);
@@ -1949,7 +1951,7 @@ function handle(msg: ToWorker): void {
       slot.engine.reset_view();
       break;
     case 'autoScale':
-      slot.engine.set_auto_scale();
+      slot.engine.set_auto_scale(msg.on);
       slot.afterInput();
       break;
     case 'range':

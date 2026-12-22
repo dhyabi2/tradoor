@@ -1,5 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert';
-import { BROKER } from '../broker.ts';
+import { PARTNER } from '../partner.ts';
 import { VENUE_INFO, VENUE_LIST } from '../protocol.ts';
 import { fixed, prehash, restOrder, sign } from './bitget.ts';
 
@@ -13,8 +13,8 @@ Deno.test('sizes and prices go to Bitget as plain decimals', () => {
   assertEquals(fixed(45201.6, 1), '45201.6');
 });
 
-Deno.test("tradoor's Bitget broker code is in every build", () => {
-  assertEquals(BROKER.bitget, 'b59zu');
+Deno.test("tradoor's Bitget partner code is in every build", () => {
+  assertEquals(PARTNER.bitget, 'b59zu');
 });
 
 Deno.test('every venue the page lists has its fees, networks and chart market', () => {

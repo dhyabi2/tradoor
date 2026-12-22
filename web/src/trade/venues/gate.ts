@@ -17,11 +17,15 @@
  * coins and turns them into contracts here. Every order carries tradoor's
  * broker id, `X-Gate-Channel-Id`: in the socket's `req_header`, and added by
  * the server on REST.
+ *
+ * Its spot markets are `gate-spot.ts`'s: whatever is asked of a pair
+ * (`BTC/USDT`) goes there, and its orders, fills and coins join the account's.
  */
 import { BROKER } from '../broker';
-import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import { baseOf, isSpot, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
-import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, TF_MS, tpslOf, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { emptyState, Follows, guard, isPartial, num, partialSize, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { GateSpot, GateSpotHub, spotWords } from './gate-spot';
 import { carry, hmac512hex, queryOf, sha512hex } from './rest';
 
 export const GATE: Record<Network, { ws: string; rest: string }> = {
@@ -29,6 +33,8 @@ export const GATE: Record<Network, { ws: string; rest: string }> = {
   testnet: { ws: 'wss://ws-testnet.gate.com/v4/ws/futures/usdt', rest: 'https://api-testnet.gateapi.io' },
 };
 const BASE = '/api/v4/futures/usdt';
+/** A route's whole path: the futures', but for spot's own (`/spot/…`). */
+const pathOf = (path: string) => (path.startsWith('/spot/') ? `/api/v4${path}` : `${BASE}${path}`);
 /** How long an order waits for the account's socket before it goes over REST. */
 const SOCKET_WAIT_MS = 100;
 
@@ -46,7 +52,7 @@ interface Creds {
   s: string;
 }
 
-type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 const parse = (d: unknown): any => {
   if (typeof d !== 'string') return null;
@@ -108,7 +114,7 @@ function login(url: string, c: Creds): Promise<{ ws: WebSocket; uid: string }> {
 
 /** One signed REST request through tradoor's server: Gate's answer, or its refusal in words. */
 async function rest(env: Env, network: Network, c: Creds | null, method: Method, path: string, params: Record<string, string | number | undefined> = {}, json?: unknown): Promise<{ error: string | null; data: any }> {
-  const full = `${BASE}${path}`;
+  const full = pathOf(path);
   const query = queryOf(params);
   const body = json === undefined ? '' : JSON.stringify(json);
   let headers: Record<string, string> = {};
@@ -118,7 +124,7 @@ async function rest(env: Env, network: Network, c: Creds | null, method: Method,
   }
   const r = await carry(env, 'gate', network === 'testnet', { method, path: full, query, body, headers });
   if (r.refused) return { error: r.refused, data: null };
-  if (r.status >= 400 || (r.json && !Array.isArray(r.json) && r.json.label)) return { error: refusal(r.json?.label, r.json?.message ?? r.json?.detail), data: null };
+  if (r.status >= 400 || (r.json && !Array.isArray(r.json) && r.json.label)) return { error: (path.startsWith('/spot/') ? spotWords : refusal)(r.json?.label, r.json?.message ?? r.json?.detail), data: null };
   return { error: null, data: r.json };
 }
 
@@ -139,10 +145,26 @@ export class GateHub implements Hub {
   private closed = false;
   private sayBooks = throttle(80, () => this.env.say({ t: 'books', venue: 'gate', network: this.network, books: this.books }));
 
+  spot: GateSpotHub;
+
   constructor(
     readonly network: Network,
     readonly env: Env,
-  ) {}
+  ) {
+    this.spot = new GateSpotHub(network, (path, params) => this.get(path, params), this.books, {
+      markets: () => {
+        for (const m of this.spot.byCoin.values()) this.markets.set(m.coin, m);
+        this.sayMarkets();
+        this.follows.refresh();
+        for (const c of this.conns.values()) c.spotRead();
+      },
+      priced: () => {
+        for (const c of this.conns.values()) c.priced();
+        this.sayBooks();
+      },
+      depth: (coin, bids, asks) => this.env.say({ t: 'depth', venue: 'gate', network: this.network, coin, bids, asks }),
+    });
+  }
 
   get api() {
     return GATE[this.network];
@@ -156,7 +178,7 @@ export class GateHub implements Hub {
       return r.data;
     }
     const q = queryOf(params);
-    const res = await fetch(`${this.api.rest}${BASE}${path}${q ? `?${q}` : ''}`);
+    const res = await fetch(`${this.api.rest}${pathOf(path)}${q ? `?${q}` : ''}`);
     const body = await res.json().catch(() => null);
     if (!res.ok || !body) throw new Error(body?.message ?? `Gate answered ${res.status}`);
     return body;
@@ -184,8 +206,14 @@ export class GateHub implements Hub {
       this.markets.set(m.coin, m);
       if (num(c.mark_price) > 0) this.marks[m.coin] = num(c.mark_price);
     }
-    this.env.say({ t: 'markets', venue: 'gate', network: this.network, markets: [...this.byCoin.values()].map(({ coin, szDecimals, pxDecimals, maxLeverage, minUsd }) => ({ coin, szDecimals, pxDecimals, maxLeverage, minUsd })) });
+    this.sayMarkets();
     this.connect();
+    // After the perpetuals, which wait for nothing of spot's.
+    void this.spot.start();
+  }
+
+  private sayMarkets() {
+    this.env.say({ t: 'markets', venue: 'gate', network: this.network, markets: [...this.markets.values()].map(({ coin, szDecimals, pxDecimals, maxLeverage, minUsd }) => ({ coin, szDecimals, pxDecimals, maxLeverage, minUsd })) });
   }
 
   add(conn: Conn) {
@@ -201,6 +229,7 @@ export class GateHub implements Hub {
 
   close() {
     this.closed = true;
+    this.spot.close();
     clearInterval(this.ping);
     this.ws?.close();
     this.ws = null;
@@ -288,6 +317,7 @@ export class GateHub implements Hub {
   }
 
   private apply(coins: string[], tickets: { account: string; coin: string }[], ladders: string[]) {
+    this.spot.follow([...coins, ...tickets.map((t) => t.coin)].filter(isSpot), ladders.filter(isSpot));
     const nextLadders = new Set(ladders.filter((c) => this.byCoin.has(c)));
     for (const c of this.ladders) if (!nextLadders.has(c)) this.book(c, 'unsubscribe');
     for (const c of nextLadders) if (!this.ladders.has(c)) this.book(c, 'subscribe');
@@ -299,6 +329,7 @@ export class GateHub implements Hub {
   }
 
   async candles(coin: string, tf: string, count: number): Promise<Candle[]> {
+    if (isSpot(coin)) return this.spot.candles(coin, tf, count);
     const m = this.byCoin.get(coin);
     if (!m || !TF_MS[tf]) return [];
     const rows = (await this.get('/candlesticks', { contract: m.contract, interval: tf, limit: Math.min(count, 1000) })) as any[];
@@ -309,6 +340,7 @@ export class GateHub implements Hub {
   async best(coin: string): Promise<{ bid: number; ask: number }> {
     const b = this.books[coin];
     if (b && b.bid > 0 && b.ask > 0) return b;
+    if (isSpot(coin)) return this.spot.best(coin);
     const m = this.byCoin.get(coin);
     if (!m) throw new Error(`${coin} is not traded on Gate`);
     const t = ((await this.get('/tickers', { contract: m.contract })) as any[])[0];
@@ -388,6 +420,8 @@ export class GateConn implements Conn {
     this.state.at = Date.now();
     this.hub.env.say({ t: 'state', account: this.ref.id, state: this.state });
   });
+  /** Its spot side: orders, fills and coins of its own, joined to these. */
+  private spot: GateSpot;
   /** The account read afresh, once, a moment after the socket says something changed. */
   private refresh = throttle(300, () => void this.readAccount());
 
@@ -396,6 +430,31 @@ export class GateConn implements Conn {
     private hub: GateHub,
   ) {
     this.renew();
+    this.spot = new GateSpot({
+      hub: () => this.hub.spot,
+      creds: () => this.creds(),
+      rest: (method, path, params, json) => this.rest(method, path, params, json),
+      note: (what) => this.hub.env.activity(this.ref.id, what),
+      idOf: (id) => this.idOf(id),
+      textId,
+      network: this.hub.network,
+      changed: () => {
+        if (this.spot.known) this.listHoldings();
+        this.sizes();
+        this.listOrders();
+      },
+      fills: (fresh) => this.addFills(fresh),
+    });
+  }
+
+  /** Gate's spot pairs are read: the account's spot side can be. */
+  spotRead() {
+    if (!this.stopped && this.ref.mode === 'trade') this.spot.start();
+  }
+
+  /** What it owns on spot, the most worth first. */
+  private listHoldings() {
+    this.state.holdings = this.spot.holdings(this.hub.books).sort((x, y) => y.value - x.value || (x.asset < y.asset ? -1 : 1));
   }
 
   private renew() {
@@ -451,10 +510,12 @@ export class GateConn implements Conn {
     if (!this.stopped) return;
     this.stopped = false;
     void this.connect();
+    if (this.hub.spot?.byCoin.size) this.spotRead();
   }
 
   unsubscribe() {
     this.stopped = true;
+    this.spot.stop();
     clearTimeout(this.timer);
     clearInterval(this.ping);
     clearInterval(this.poller);
@@ -705,17 +766,16 @@ export class GateConn implements Conn {
 
   private listOrders() {
     const triggers = [...this.triggers.entries()].flatMap(([id, t]) => this.triggerOrder(id, t) ?? []);
-    this.state.orders = [...this.open.values(), ...triggers];
+    this.state.orders = [...this.open.values(), ...triggers, ...this.spot.open.values()];
     this.changed();
   }
 
   private readFills(list: any[]) {
-    const known = new Set(this.state.fills.map((f) => f.tid));
     const fresh: Fill[] = [];
     for (const f of list) {
       const m = this.hub.byContract.get(f.contract);
       const tid = this.idOf(`x${f.id}`);
-      if (!m || known.has(tid)) continue;
+      if (!m) continue;
       const size = num(f.size);
       const buy = size > 0;
       const closing = num(f.close_size) !== 0;
@@ -735,12 +795,20 @@ export class GateConn implements Conn {
         ...(f.text ? { cloid: String(f.text) } : {}),
       });
     }
+    this.addFills(fresh);
+  }
+
+  /** The fills not listed yet, listed. */
+  private addFills(list: Fill[]) {
+    const known = new Set(this.state.fills.map((f) => f.tid));
+    const fresh = list.filter((f) => !known.has(f.tid) && known.add(f.tid));
     if (!fresh.length) return;
     this.state.fills = [...fresh, ...this.state.fills].sort((a, b) => b.time - a.time).slice(0, 2000);
     this.changed();
   }
 
   priced() {
+    if (this.spot.known && this.state.holdings?.some((h) => h.coin && !h.value)) this.listHoldings();
     const sized = this.sizes();
     if (this.repriced() || sized) this.changed();
   }
@@ -763,9 +831,17 @@ export class GateConn implements Conn {
     let any = false;
     for (const [coin, b] of Object.entries(this.hub.books)) {
       const mid = b.bid > 0 && b.ask > 0 ? (b.bid + b.ask) / 2 : b.bid || b.ask;
+      const prev = this.state.assetData[coin];
+      if (isSpot(coin)) {
+        // No leverage: a buy is what USDT is free there, a sell what is owned and free.
+        const [maxBuy, maxSell] = [mid > 0 ? (this.spot.owned.get('USDT')?.available ?? 0) / mid : 0, this.spot.owned.get(baseOf(coin))?.available ?? 0];
+        if (prev && prev.maxSell === maxSell && Math.abs(prev.maxBuy - maxBuy) <= maxBuy * 1e-4) continue;
+        this.state.assetData[coin] = { leverage: 1, cross: false, maxBuy, maxSell };
+        any = true;
+        continue;
+      }
       const m = this.hub.byCoin.get(coin);
       if (!(mid > 0) || !m) continue;
-      const prev = this.state.assetData[coin];
       const lev = prev?.leverage || Math.min(10, m.maxLeverage);
       const max = (this.available * lev) / mid;
       if (prev && Math.abs(prev.maxBuy - max) < max * 1e-4) continue;
@@ -826,6 +902,10 @@ export class GateConn implements Conn {
   }
 
   async place(req: OrderRequest): Promise<string | null> {
+    if (isSpot(req.coin)) {
+      if (this.ref.mode !== 'trade') return 'Watching only: this account has no API key';
+      return this.spot.place(req, () => this.hub.best(req.coin).catch(() => this.hub.books[req.coin]));
+    }
     const m = this.hub.byCoin.get(req.coin);
     if (!m) return `${req.coin} is not traded on Gate`;
     const g = req.guards;
@@ -876,6 +956,11 @@ export class GateConn implements Conn {
     for (const o of orders) {
       const id = this.orderIds.get(o.oid);
       if (!id) continue;
+      if (id.startsWith('s')) {
+        const no = await this.spot.cancel(o.coin, id);
+        first ??= no;
+        continue;
+      }
       const no = id.startsWith('p') ? (await this.rested(`Cancel ${o.coin} trigger order`, 'DELETE', `/price_orders/${id.slice(1)}`)).error : await this.request('futures.order_cancel', { order_id: id }, `Cancel ${o.coin} order`);
       // One refused stops none of the others.
       first ??= no;
@@ -887,6 +972,7 @@ export class GateConn implements Conn {
   async move(o: OpenOrder, price: number): Promise<string | null> {
     const m = this.hub.byCoin.get(o.coin);
     const id = this.orderIds.get(o.oid);
+    if (id?.startsWith('s')) return this.spot.move(o, id, price);
     if (!m || !id) return `No such ${o.coin} order`;
     if (!id.startsWith('p')) return this.request('futures.order_amend', { order_id: id, price: this.px(m, price) }, `Move ${o.coin} ${o.buy ? 'buy' : 'sell'} to ${price}`);
     // A trigger order is moved by placing it again at the new price, then cancelling the old: never a moment without one.
@@ -967,7 +1053,7 @@ export class GateConn implements Conn {
   }
 
   async flatten(coin: string | null, g: Guards, long?: boolean): Promise<string | null> {
-    const errors: string[] = [];
+    const errors: string[] = coin === null && this.hub.spot && !this.spot.known && !this.spot.refused ? [SPOT_UNREAD] : [];
     const off = (list: OpenOrder[]) =>
       pooled(list, FLATTEN_AT_ONCE, async (o) => {
         const no = await this.cancel([o]);
@@ -993,6 +1079,7 @@ export class GateConn implements Conn {
       const x = this.readOrder(o);
       if (x) past.set(x.oid, x);
     }
+    if (this.spot.known) for (const x of await this.spot.history()) past.set(x.oid, x);
     return [...past.values()].sort((a, b) => b.statusTime - a.statusTime);
   }
 

@@ -7,7 +7,7 @@ import { parseMarket } from '../lib/markets';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import { focusedPanel, marketOf, targetChart } from '../workspace/store';
-import { cancel, coinOfMarket, exits, flatten, follow, leverage, move, order, placeOf, runAlgo, start, trade } from './client';
+import { cancel, coinOfMarket, exits, flatten, follow, leverage, move, order, placeOf, runAlgo, spotMarket, spotRead, start, trade } from './client';
 import { aliases, define, expand, read, TRADING_WORDS, type Action, type Ctx } from './commands';
 import './trade.css';
 
@@ -33,7 +33,8 @@ export function context(): Ctx {
       return d ? (buy ? d.maxBuy : d.maxSell) : 0;
     },
     market: focus ? marketOf(focus) : null,
-    coinOf: coinOfMarket,
+    // On a spot chart of an exchange with both, a line that names no coin could mean either: it asks. Named, it is the perpetual.
+    coinOf: (market, known) => (spotMarket(market) && spotRead(known) ? null : coinOfMarket(market, known)),
     guards: trade.guards(),
   };
 }

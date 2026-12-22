@@ -123,8 +123,18 @@ pub static EXCHANGES: [Exchange; 2] = [
             ("DELETE", "/api/v4/futures/usdt/price_orders/{}"),
             ("POST", "/api/v4/futures/usdt/positions/{}/leverage"),
             ("POST", "/api/v4/futures/usdt/positions/{}/margin"),
+            ("GET", "/api/v4/spot/currency_pairs"),
+            ("GET", "/api/v4/spot/tickers"),
+            ("GET", "/api/v4/spot/candlesticks"),
+            ("GET", "/api/v4/spot/accounts"),
+            ("GET", "/api/v4/spot/open_orders"),
+            ("GET", "/api/v4/spot/orders"),
+            ("GET", "/api/v4/spot/my_trades"),
+            ("POST", "/api/v4/spot/orders"),
+            ("PATCH", "/api/v4/spot/orders/{}"),
+            ("DELETE", "/api/v4/spot/orders/{}"),
         ],
-        public: &["/api/v4/futures/usdt/contracts", "/api/v4/futures/usdt/tickers", "/api/v4/futures/usdt/candlesticks"],
+        public: &["/api/v4/futures/usdt/contracts", "/api/v4/futures/usdt/tickers", "/api/v4/futures/usdt/candlesticks", "/api/v4/spot/currency_pairs", "/api/v4/spot/tickers", "/api/v4/spot/candlesticks"],
         auth: &["KEY", "SIGN", "Timestamp"],
         fixed: &[],
         demo_header: None,
@@ -372,6 +382,13 @@ mod tests {
         for p in ["/api/v4/withdrawals", "/api/v4/wallet/transfers", "/api/v4/futures/usdt/orders/1/../../../wallet", "/api/v4/futures/usdt/orders/a%2Fb", "/api/v4/futures/usdt/orders/"] {
             assert!(refuse(g, &signed(g, "DELETE", p)).is_some(), "{p}");
             assert!(refuse(g, &signed(g, "POST", p)).is_some(), "{p}");
+        }
+        // Spot: its orders and what it holds, nothing of its loans, small-balance swaps or price orders.
+        for (m, p) in [("GET", "/api/v4/spot/accounts"), ("POST", "/api/v4/spot/orders"), ("PATCH", "/api/v4/spot/orders/30784435"), ("DELETE", "/api/v4/spot/orders/30784435")] {
+            assert_eq!(refuse(g, &signed(g, m, p)), None, "{m} {p}");
+        }
+        for (m, p) in [("POST", "/api/v4/spot/cross_liquidate_orders"), ("DELETE", "/api/v4/spot/orders"), ("PATCH", "/api/v4/spot/accounts"), ("POST", "/api/v4/spot/price_orders"), ("PATCH", "/api/v4/futures/usdt/orders/1")] {
+            assert!(refuse(g, &signed(g, m, p)).is_some(), "{m} {p}");
         }
     }
 

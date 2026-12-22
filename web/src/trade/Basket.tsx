@@ -15,7 +15,7 @@ import { coinOfMarket, follow, guardsFor, order, placeOf, trade, type Place } fr
 import { setOverlay } from '../app/ui';
 import { Icon } from '../lib/icons';
 import { coins, price, usd } from './format';
-import { VENUE_INFO, type AccountRef, type Position } from './protocol';
+import { isSpot, VENUE_INFO, type AccountRef, type Position } from './protocol';
 import { catalog } from '../lib/api';
 import { symbolOf } from '../lib/markets';
 import { guard } from './venues/common';
@@ -438,7 +438,7 @@ export function Hedge(props: { account: AccountRef; position: Position }) {
     const h = heldOf(props.account.id, c, long());
     return h !== 0 && h > 0 !== long();
   };
-  const coins = () => [...(trade.markets()[placeOf(props.account)]?.keys() ?? [])].filter((c) => c !== props.position.coin && !nets(c)).sort((a, b) => (a === 'BTC' ? -1 : b === 'BTC' ? 1 : a === 'ETH' ? -1 : b === 'ETH' ? 1 : a.localeCompare(b)));
+  const coins = () => [...(trade.markets()[placeOf(props.account)]?.keys() ?? [])].filter((c) => c !== props.position.coin && !isSpot(c) && !nets(c)).sort((a, b) => (a === 'BTC' ? -1 : b === 'BTC' ? 1 : a === 'ETH' ? -1 : b === 'ETH' ? 1 : a.localeCompare(b)));
   const [picked, setCoin] = createSignal(props.position.coin === 'BTC' ? 'ETH' : 'BTC');
   const coin = () => (coins().includes(picked()) ? picked() : (coins()[0] ?? picked()));
   const [share, setShare] = createSignal(0.5);

@@ -311,17 +311,17 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
 const KEY_PAGE: Partial<Record<Venue, { url: string; needs: string; steps?: string[] }>> = {
   bitget: {
     url: 'https://www.bitget.com/account/newapi',
-    needs: 'Make it on a unified trading account (UTA), with Futures orders, holdings and UTA management read-write, and withdrawals off.',
+    needs: 'Make it on a unified trading account (UTA), with Futures orders, holdings and UTA management read-write (and Spot trade, to trade spot), and withdrawals off.',
     steps: [
       'Your Bitget account must be a unified trading account (UTA). Upgrade a classic one on Bitget first.',
       'Click Create API key and choose the system-generated key.',
       'Give it a note and a passphrase. Keep the passphrase: Bitget cannot show it again.',
-      'Permissions: read-write. Tick Futures orders, Futures holdings and UTA management.',
+      'Permissions: read-write. Tick Futures orders, Futures holdings and UTA management, and Spot trade if you trade spot.',
       'Leave Withdrawals off. tradoor never needs it.',
       'Confirm with your 2FA code, then copy the API key, secret key and passphrase into the fields below. The secret is shown only once.',
     ],
   },
-  gate: { url: 'https://www.gate.com/myaccount/apikeys', needs: 'Give it Perpetual Futures read and trade, and nothing for withdrawals.' },
+  gate: { url: 'https://www.gate.com/myaccount/apikeys', needs: 'Give it Perpetual Futures read and trade (and Spot read and trade, to trade spot), and nothing for withdrawals.' },
 };
 
 /** An account added with an exchange's own API key, its secret and (Bitget's) passphrase. */

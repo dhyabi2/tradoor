@@ -251,6 +251,8 @@ function readOne(raw: string, ctx: Ctx): Read {
   const known = ctx.markets(a);
   const coinWord = (w: string) => {
     if (!known) return null;
+    // `btc/usdt` is the spot market, where the exchange's spot is traded; `btc` and `btcusdt` the perpetual.
+    if (w.includes('/')) return known.has(w.toUpperCase()) ? w.toUpperCase() : null;
     const base = w.toUpperCase().replace(/[-_]?(PERP)$/, '').replace(/(USDT|USDC|USD)$/, '');
     if (known.has(base)) return base;
     const k = `k${base.replace(/^1000/, '')}`;

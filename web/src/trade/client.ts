@@ -19,7 +19,7 @@ import { settle } from './settle';
 import './keypad';
 import { cutShort, watchLeaving } from './algo-notice';
 import { noteFills } from './fill-notify';
-import { DEFAULT_GUARDS, PAPER_ID, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
+import { DEFAULT_GUARDS, isSpot, PAPER_ID, spotPair, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
 const COUNT_KEY = 'tradeAccounts';
@@ -123,9 +123,10 @@ export function start(): Worker {
         sendFollow();
         return;
       case 'state': {
-        const held = (st: AccountState | undefined) => (st?.positions ?? []).map((p) => p.coin).join();
+        const held = (st: AccountState | undefined) => followedOf(st).join();
         const before = held(states()[m.account]);
-        noteFills(accounts().find((a) => a.id === m.account), states()[m.account], m.state);
+        // A spot fill opens and closes nothing, which is what its sounds and messages tell of.
+        noteFills(accounts().find((a) => a.id === m.account), states()[m.account], m.state.fills.some((f) => isSpot(f.coin)) ? { ...m.state, fills: m.state.fills.filter((f) => !isSpot(f.coin)) } : m.state);
         setStates((s) => {
           const next = settle(s[m.account], m.state, m.sameFills);
           return next === s[m.account] ? s : { ...s, [m.account]: next };
@@ -297,6 +298,8 @@ export const fundingHistory = async (account: string, since: number): Promise<Fu
 /** What each panel follows: coins on a venue for their best prices, and an account's coin for its ticket. */
 const wanted = new Map<string, { place: Place; coins: string[]; tickets: { account: string; coin: string }[]; ladders: string[] }>();
 let followTimer = 0;
+/** What an account holds, followed for its price: open positions, and coins owned on spot. */
+const followedOf = (st: AccountState | undefined): string[] => [...(st?.positions ?? []).slice(0, 40).map((p) => p.coin), ...(st?.holdings ?? []).flatMap((h) => h.coin ?? []).slice(0, 40)];
 function sendFollow() {
   if (!worker) return;
   clearTimeout(followTimer);
@@ -309,10 +312,10 @@ function sendFollow() {
       for (const c of w.ladders) x.ladders.add(c);
       x.tickets.push(...w.tickets);
     }
-    // Every account's open positions too, the first forty: a mark for each row.
+    // Every account's open positions and spot coins too, the first forty of each: a mark for each row.
     for (const a of accounts()) {
       const x = at(placeOf(a));
-      for (const p of (states()[a.id]?.positions ?? []).slice(0, 40)) x.coins.add(p.coin);
+      for (const c of followedOf(states()[a.id])) x.coins.add(c);
     }
     for (const p of Object.keys(markets()) as Place[]) at(p);
     for (const [p, x] of byPlace) {
@@ -343,6 +346,21 @@ export function coinOfMarket(market: string, known: Map<string, MarketInfo> | un
   const k = base.startsWith('1000') ? `k${base.slice(4)}` : null;
   return k && known.has(k) ? k : null;
 }
+
+/** Whether a chart's market is a spot one. */
+export const spotMarket = (market: string): boolean => parseMarket(market)?.venue.endsWith('-spot') ?? false;
+/** Whether an exchange's spot markets are among those read. */
+export const spotRead = (known: Map<string, MarketInfo> | undefined): boolean => !!known?.has('BTC/USDT');
+/** The spot pair of a market's coin on a venue, `BTC/USDT`; null where it trades none. */
+export function spotOfMarket(market: string, known: Map<string, MarketInfo> | undefined): string | null {
+  const m = parseMarket(market);
+  if (!m || m.venue === 'index' || !known) return null;
+  const base = m.symbol.replace(/_TESTNET$/, '').replace(/[-_]?(PERP|SWAP)$/, '').replace(/(USDT|USDC|USD|BUSD|FDUSD)$/, '').replace(/[-_]$/, '');
+  return known.has(spotPair(base)) ? spotPair(base) : null;
+}
+
+/** What a chart's market trades as on an account's exchange: a spot chart's its spot pair, where tradoor trades it. */
+export const coinOnChart = (market: string, a: AccountRef): string | null => (spotMarket(market) && VENUE_INFO[a.venue].spot ? spotOfMarket : coinOfMarket)(market, markets()[placeOf(a)]);
 
 export const trade = { accounts, states, links, books, markets, down, activity, vault, guards, ready, unanswered, algos, depths, rtts };
 

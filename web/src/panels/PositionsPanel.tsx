@@ -1,6 +1,6 @@
 /**
- * Every account's positions, open orders, order history, trades and what
- * tradoor did, a tab each — all accounts together, with a column saying
+ * Every account's positions, coins owned on spot, open orders, order history,
+ * trades and what tradoor did, a tab each — all accounts together, with a column saying
  * whose, or one chosen in the toolbar. A position closes at the market or
  * halves; its take profit and stop are set in place; an order is cancelled
  * with a click; and the kill switch cancels every order and closes every
@@ -16,7 +16,7 @@ import { distance, exitPnl, markOf } from '../trade/liq';
 import { waitingExits } from '../trade/waiting-exits';
 import { fundingWhileOpen, realizedOf } from '../trade/realized';
 import { coins, pct, price, usd } from '../trade/format';
-import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { isExit, isSpot, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type Holding, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import { Opening } from '../trade/Opening';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
@@ -49,7 +49,7 @@ async function showCoin(a: AccountRef, coin: string): Promise<string | undefined
 }
 
 /** A coin in a row: a click shows it on the chart. */
-function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A position's side: a bar before the coin, green long, red short. */ long?: boolean }) {
+function Coin(props: { a: AccountRef; coin: string; /** Shown for it: the market's name when left out. */ label?: string; children?: JSXElement; /** A position's side: a bar before the coin, green long, red short. */ long?: boolean }) {
   const show = () => showCoin(props.a, props.coin);
   // The market in full, its quote too (BTCUSDT, BTCUSD): the coin until the catalog says.
   const [product] = createResource(() => [props.a, props.coin] as const, ([a, c]) => venueProduct(a, c));
@@ -59,7 +59,7 @@ function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A
       {/* One line, each part centred on it: the coin, then its side, leverage and owner. */}
       <span class="om-coinline">
         <button class="om-coinlink" data-tip={tlf('Show {0} on the chart', name())} onClick={() => void show()}>
-          <span>{name()}</span>
+          <span>{props.label ?? name()}</span>
         </button>
         {props.children}
       </span>
@@ -67,10 +67,11 @@ function Coin(props: { a: AccountRef; coin: string; children?: JSXElement; /** A
   );
 }
 
-type Tab = 'positions' | 'orders' | 'history' | 'fills' | 'funding' | 'algos' | 'activity' | 'extra';
+type Tab = 'positions' | 'balances' | 'orders' | 'history' | 'fills' | 'funding' | 'algos' | 'activity' | 'extra';
 const PnlCard = lazy(() => import('../trade/PnlCard').then((m) => ({ default: m.PnlCard })));
 const TABS: { id: Tab; label: string }[] = [
   { id: 'positions', label: 'Positions' },
+  { id: 'balances', label: 'Balances' },
   { id: 'orders', label: 'Orders' },
   { id: 'history', label: 'Order history' },
   { id: 'fills', label: 'Trades' },
@@ -90,22 +91,24 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
   // Kept in this browser: what loads first carries none of the order system.
   const tabKey = `positionsTab:${props.panel.id}`;
   const stored = readJson(tabKey) as Tab;
-  const tabs = () => (props.extra ? [...TABS, { id: 'extra' as Tab, label: props.extra.label }] : TABS);
+  const every = () => (props.extra ? [...TABS, { id: 'extra' as Tab, label: props.extra.label }] : TABS);
   // A phone opens on Positions after a load, not on the tab last used at the desk: its bottom button says
   // "Positions 5" and showed an empty Algos tab half off the edge. Within a visit it keeps what was picked.
   const first = mobile() ? visited.get(tabKey) ?? 'positions' : stored;
-  const [tab, setTab] = createSignal<Tab>(tabs().some((t) => t.id === first) ? first : 'positions');
+  const [tab, setTab] = createSignal<Tab>(every().some((t) => t.id === first) ? first : 'positions');
   const pickTab = (t: Tab) => (setTab(t), visited.set(tabKey, t), writePref(tabKey, JSON.stringify(t)));
   const { chosen, pick } = useAccount(props.panel.id);
   // All accounts are the real ones: training's shows where it is picked, and in Training.
   const shown = createMemo(() => trade.accounts().filter((a) => (chosen() ? a.id === chosen() : a.venue !== 'paper')));
   const many = () => !chosen() && shown().length > 1;
+  // Balances only where an account shown trades spot in tradoor, or the tab is open already.
+  const tabs = createMemo(() => every().filter((t) => t.id !== 'balances' || tab() === 'balances' || shown().some((a) => VENUE_INFO[a.venue].spot)));
   const training = isTrainingPanel(props.panel.id);
   // Each item keeps its row object while the account keeps the item (trade/settle.ts), so a table
   // redraws only the rows that changed, not all of them on every price.
   const wraps = new WeakMap<object, { a: AccountRef; item: unknown }>();
   const same = <T,>(x: T[], y: T[]) => x.length === y.length && x.every((v, i) => v === y[i]);
-  const lists = <K extends 'positions' | 'orders' | 'fills'>(k: K) => createMemo(() => shown().map((a) => trade.states()[a.id]?.[k] ?? []), undefined, { equals: same });
+  const lists = <K extends 'positions' | 'holdings' | 'orders' | 'fills'>(k: K) => createMemo(() => shown().map((a) => trade.states()[a.id]?.[k] ?? []), undefined, { equals: same });
   const rows = <T extends object>(each: T[][]) =>
     shown().flatMap((a, i) =>
       (each[i] ?? []).map((item) => {
@@ -114,7 +117,8 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
         return w;
       }),
     );
-  const [posLists, orderLists, fillLists] = [lists('positions'), lists('orders'), lists('fills')];
+  const [posLists, holdingLists, orderLists, fillLists] = [lists('positions'), lists('holdings'), lists('orders'), lists('fills')];
+  const holdings = createMemo(() => rows(holdingLists()), undefined, { equals: same });
   const positions = createMemo(() => rows(posLists()).filter((r) => r.item.size !== 0), undefined, { equals: same });
   const orders = createMemo(() => rows(orderLists()).sort((x, y) => y.item.time - x.item.time), undefined, { equals: same });
   const fills = createMemo(() => rows(fillLists()).sort((x, y) => y.item.time - x.item.time).slice(0, 500), undefined, { equals: same });
@@ -131,7 +135,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
       shown()
         .flatMap((a, i) => {
           const held = (coin: string) => (trade.states()[a.id]?.positions ?? []).filter((p) => p.coin === coin).reduce((s, p) => s + p.size, 0);
-          return roundTrips(each[i] ?? [], held).map((t) => ({ a, t }));
+          return roundTrips((each[i] ?? []).filter((f) => !isSpot(f.coin)), held).map((t) => ({ a, t }));
         })
         .sort((x, y) => y.t.closed - x.t.closed)
         .slice(0, 500),
@@ -169,7 +173,8 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
   const [busy, setBusy] = createSignal(false);
   const trading = () => shown().some((a) => a.mode === 'trade');
   createEffect(() => !trading() && setConfirm(false));
-  const total = () => shown().reduce((s, a) => s + (trade.states()[a.id]?.value ?? 0), 0);
+  const worthOf = (a: AccountRef) => (trade.states()[a.id]?.value ?? 0) + (VENUE_INFO[a.venue].spotApart ? (trade.states()[a.id]?.holdings ?? []).reduce((s, h) => s + h.value, 0) : 0);
+  const total = () => shown().reduce((s, a) => s + worthOf(a), 0);
   const running = () => trade.algos().filter((x) => (x.status === 'running' || x.status === 'paused') && shown().some((a) => a.id === x.spec.account)).length;
   return (
     <div class="panelcol tradepanel">
@@ -237,6 +242,9 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
             <Show when={tab() === 'positions'}>
               <Positions list={positions()} many={many()} />
             </Show>
+            <Show when={tab() === 'balances'}>
+              <Balances list={holdings()} many={many()} reading={shown().some((a) => VENUE_INFO[a.venue].spot && a.mode === 'trade' && !trade.states()[a.id]?.holdings)} />
+            </Show>
             <Show when={tab() === 'orders'}>
               <Orders list={orders()} many={many()} />
             </Show>
@@ -293,6 +301,96 @@ function Who(props: { a: AccountRef; many: boolean }) {
         {props.a.label}
       </td>
     </Show>
+  );
+}
+
+type HoldingRow = { a: AccountRef; item: Holding };
+
+/** The coins owned on spot, each account's, the most worth first; sold at the market with two clicks. */
+function Balances(props: { list: HoldingRow[]; many: boolean; reading: boolean }) {
+  // At the price now where the pair is followed, else as the exchange last said it.
+  const at = (r: HoldingRow) => (r.item.asset === 'USDT' ? 1 : (r.item.coin && mark(r.a, r.item.coin)) || (r.item.amount > 0 ? r.item.value / r.item.amount : 0));
+  const worth = (r: HoldingRow) => r.item.amount * at(r);
+  const { sorted, Th } = tableSort<HoldingRow>('balances', {
+    account: (r) => r.a.label,
+    coin: (r) => r.item.asset,
+    amount: (r) => r.item.amount,
+    available: (r) => r.item.available,
+    price: (r) => at(r) || null,
+    value: (r) => worth(r) || null,
+  });
+  // By account and coin, not by row: a balance that moves is a new row object, and a row asked to sell must stay itself.
+  const byKey = createMemo(() => new Map(props.list.map((r) => [`${r.a.id}|${r.item.asset}`, r])));
+  const keys = createMemo(() => sorted(props.list).map((r) => `${r.a.id}|${r.item.asset}`), undefined, { equals: (x, y) => x.join() === y.join() });
+  return (
+    <Show when={props.list.length} fallback={<p class="empty">{props.reading ? tl('Reading…') : tl('No coins owned on spot.')}</p>}>
+      <table class="om-orders om-balances">
+        <thead>
+          <tr>
+            <Th col="coin">{tl('Coin')}</Th>
+            <Show when={props.many}>
+              <Th col="account">{tl('Account')}</Th>
+            </Show>
+            <Th col="amount" num>{tl('Amount')}</Th>
+            <Th col="available" num tip={tl('Free to sell: the rest is held by open orders')}>{tl('Available')}</Th>
+            <Th col="price" num>{tl('Price')}</Th>
+            <Th col="value" num>{tl('Value')}</Th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          <For each={keys()}>
+            {(key) => {
+              // The last row said, while the coin is on its way out of the list.
+              const r = createMemo<HoldingRow>((was) => byKey().get(key) ?? was!);
+              return <BalanceRow r={r()} at={at(r())} worth={worth(r())} many={props.many} />;
+            }}
+          </For>
+        </tbody>
+      </table>
+    </Show>
+  );
+}
+
+function BalanceRow(props: { r: HoldingRow; at: number; worth: number; many: boolean }) {
+  const h = () => props.r.item;
+  const a = () => props.r.a;
+  const places = () => (h().coin ? dec(a(), h().coin!) : h().asset === 'USDT' ? 2 : 8);
+  /** What can be sold: what is free, at the size step the market takes. */
+  const free = () => Math.floor(h().available * 10 ** places() + 1e-9) / 10 ** places();
+  const sells = () => a().mode === 'trade' && !!h().coin;
+  const enough = () => free() > 0 && free() * props.at >= (marketOf(a(), h().coin!)?.minUsd ?? 0);
+  const [asked, setAsked] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  let forget: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(forget));
+  const sell = async () => {
+    clearTimeout(forget);
+    if (!asked()) return void (setAsked(true), (forget = setTimeout(() => setAsked(false), 4_000)));
+    setAsked(false);
+    setBusy(true);
+    const no = await order(a().id, { coin: h().coin!, buy: false, size: free(), kind: 'market' });
+    setBusy(false);
+    if (no) toast({ tone: 'warn', title: tlf('{0} not sold', h().asset), body: no }, 10_000);
+  };
+  return (
+    <tr>
+      <Show when={h().coin} fallback={<td class="om-coin"><span class="om-coinline"><span>{h().asset}</span></span></td>}>
+        <Coin a={a()} coin={h().coin!} label={h().asset} />
+      </Show>
+      <Who a={a()} many={props.many} />
+      <td class="num" data-l={tl('Amount')}>{coins(h().amount, places())}</td>
+      <td class="num" data-l={tl('Available')}>{coins(h().available, places())}</td>
+      <td class="num" data-l={tl('Price')}>{props.at > 0 ? price(props.at) : '—'}</td>
+      <td class="num" data-l={tl('Value')}>{props.worth > 0 ? usd(props.worth) : '—'}</td>
+      <td class="om-acts" classList={{ 'om-noacts': !sells() }}>
+        <Show when={sells()}>
+          <button class="tb" classList={{ danger: asked() }} disabled={busy() || !enough()} data-tip={enough() ? 'Sell all of it that is free, at the market. It asks once more' : 'Too little to sell: below the smallest order the exchange takes'} onClick={() => void sell()}>
+            <span>{asked() ? tlf('Sell {0} {1}?', coins(free(), places()), h().asset) : tl('Sell')}</span>
+          </button>
+        </Show>
+      </td>
+    </tr>
   );
 }
 

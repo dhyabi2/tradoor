@@ -131,6 +131,19 @@ export function guard(m: MarketInfo, book: Books[string] | undefined, buy: boole
   return null;
 }
 
+/** Why a spot market takes no such order, or null: it trades at the market and at a limit, with nothing to reduce. */
+export function spotRefusal(req: OrderRequest): string | null {
+  if (req.kind !== 'market' && req.kind !== 'limit') return 'A spot market takes market and limit orders in tradoor for now, no stops';
+  if (req.tp || req.sl) return 'A spot order takes no TP / SL in tradoor yet';
+  return req.reduceOnly ? 'Reduce only is for perpetuals: a spot sell only ever sells what you own' : null;
+}
+
+/** The kill switch pressed before an account's spot orders were read: what it could not cancel is said, never taken for done. */
+export const SPOT_UNREAD = 'Its spot orders are not read yet, none of them was cancelled. Try again in a moment';
+
+/** The worst price a market order may fill at: the slippage guard past the best, 5% at most. */
+export const marketBound = (req: OrderRequest, best: number): number => best * (1 + (req.buy ? 1 : -1) * Math.min(0.05, Math.max(0.001, req.guards.slippage)));
+
 /** A trigger's kind: a stop moves against the side it buys or sells, a take profit with it. */
 export function tpslOf(buy: boolean, trigger: number, book: Books[string] | undefined): 'tp' | 'sl' {
   const mid = book && book.bid > 0 && book.ask > 0 ? (book.bid + book.ask) / 2 : trigger;

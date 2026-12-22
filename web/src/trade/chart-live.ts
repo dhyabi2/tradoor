@@ -30,7 +30,7 @@ import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
 import { isGuard } from './protect';
 import { positionFills } from './position-fills';
 import { coins, pct, price, usd } from './format';
-import { isExit, VENUE_INFO, VENUE_LIST, type AccountRef, type AlgoState, type Fill } from './protocol';
+import { isExit, SPOT_QUOTE, spotPair, VENUE_INFO, VENUE_LIST, type AccountRef, type AlgoState, type Fill } from './protocol';
 
 type Shape = ShownTrades['parts'][number];
 
@@ -96,9 +96,13 @@ export function startChartLive(): void {
     // The catalog's markets of each exchange the order system trades (all of VENUE_LIST), by coin: where its shapes go.
     const [index, setIndex] = createSignal(new Map<string, string[]>());
     const traded = new Set(VENUE_LIST.map((v) => VENUE_INFO[v].chart));
+    // An exchange's spot charts, under its perpetuals' name: there a pair (`BTC/USDT`) is told from a coin already.
+    const spots = new Map(VENUE_LIST.flatMap((v) => (VENUE_INFO[v].spot ? [[VENUE_INFO[v].spot!, VENUE_INFO[v].chart] as const] : [])));
     void catalog().then((c) => {
       const m = new Map<string, string[]>();
       for (const p of c.products) {
+        const of = p.quote === SPOT_QUOTE ? spots.get(p.venue) : undefined;
+        if (of) m.set(`${of}|${spotPair(p.base)}|mainnet`, [p.market]);
         if (!traded.has(p.venue)) continue;
         // A testnet account's shapes go on its coin's testnet chart and its mainnet one (`chartsOf`),
         // a mainnet account's never on a testnet chart.

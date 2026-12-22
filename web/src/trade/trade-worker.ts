@@ -15,7 +15,7 @@ import { API } from './hyperliquid';
 import { Runner } from './algos';
 import { askHolder, untilAnswered, type Holder } from './holder';
 import * as keys from './keystore';
-import type { AccountRef, Activity, FromWorker, Network, ToWorker, Venue } from './protocol';
+import { isSpot, type AccountRef, type Activity, type FromWorker, type Network, type ToWorker, type Venue } from './protocol';
 import { fromHex, loadSigner, toHex, type Signer } from './signer';
 import type { Conn, Env, Hub } from './venues/common';
 import { moduleOf } from './venues/index';
@@ -375,6 +375,7 @@ async function holdFor(who: Holder | null): Promise<void> {
 
 // ---- the page's asks --------------------------------------------------------
 
+const SPOT_NONE = 'A spot market has no leverage, margin or position TP / SL';
 const conn = (id: string | null) => (id ? conns.get(id) : undefined);
 
 /** One account's action: its refusal, null once done, or that the account is gone. (A bare `?? 'No such account'` read every success as missing.) */
@@ -472,13 +473,16 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
     case 'move':
       return act(m.account, (c) => c.move(m.order, m.price));
     case 'leverage':
+      if (isSpot(m.coin)) return { error: SPOT_NONE };
       return act(m.account, (c) => c.leverage(m.coin, m.leverage, m.cross));
     case 'exits':
+      if (isSpot(m.coin)) return { error: SPOT_NONE };
       return act(m.account, (c) => c.exits(m.coin, m.tp, m.sl, m.share));
     case 'margin':
       return act(m.account, (c) => (c.margin ? c.margin(m.coin, m.usd) : Promise.resolve('Adding margin is not available on this exchange in tradoor yet')));
     case 'flatten': {
       // One account, or the kill switch: every account that trades. Its algos stop first.
+      if (m.coin && isSpot(m.coin)) return { error: 'A coin owned on spot is no position: sell it from Balances' };
       if (!m.coin) await runner.stopAccount(m.account);
       // The kill switch reaches the real accounts; training's is closed from training.
       // An account not attached yet (just after a load) closes nothing: said so, never taken for done.
@@ -503,6 +507,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       }
     }
     case 'algo':
+      if (isSpot(m.spec.coin)) return { error: 'Algorithms trade perpetuals only for now: a spot market takes market and limit orders' };
       await runner.prime(m.spec);
       return { error: runner.start(m.spec, m.guards) };
     case 'algoStop':

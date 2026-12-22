@@ -6,7 +6,7 @@
  */
 import { createEffect, createMemo, createRoot } from 'solid-js';
 import { Flow } from '../lib/orderflow';
-import { coinOfMarket, follow, placeOf, resume, trade } from './client';
+import { coinOnChart, follow, placeOf, resume, trade } from './client';
 import './trade.css';
 
 let n = 0;
@@ -19,7 +19,7 @@ export function accountFlow(market: string, accountId: string): Flow {
       const account = () => trade.accounts().find((a) => a.id === accountId);
       const coin = createMemo(() => {
         const a = account();
-        return a ? coinOfMarket(market, trade.markets()[placeOf(a)]) : null;
+        return a ? coinOnChart(market, a) : null;
       });
       createEffect(() => {
         const a = account();

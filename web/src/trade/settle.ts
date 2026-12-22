@@ -33,6 +33,7 @@ export function settle(prev: AccountState | undefined, next: AccountState, sameF
   const out: AccountState = {
     ...next,
     positions: keepItems(prev.positions, next.positions, (p) => p.coin),
+    ...(next.holdings ? { holdings: keepItems(prev.holdings ?? [], next.holdings, (h) => h.asset) } : {}),
     orders: keepItems(prev.orders, next.orders, (o) => String(o.oid)),
     fills: sameFills ? prev.fills : keepItems(prev.fills, next.fills, (f) => `${f.tid}|${f.oid}|${f.time}`),
     assetData: alike(prev.assetData, next.assetData) ? prev.assetData : next.assetData,

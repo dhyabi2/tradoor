@@ -22,6 +22,10 @@ export interface VenueInfo {
   name: string;
   /** The charts' venue whose markets it trades: `bitget-perp`. */
   chart: string;
+  /** The charts' venue of its spot markets, where tradoor trades those too: `bitget-spot`. */
+  spot?: string;
+  /** Its spot coins are a wallet of their own, beside the account's value and not in it. */
+  spotApart?: boolean;
   networks: readonly Network[];
   /** Its test network in words: Testnet, Demo. */
   test: string;
@@ -39,8 +43,8 @@ export const VENUE_INFO: Record<Venue, VenueInfo> = {
   hyperliquid: { name: 'Hyperliquid', chart: 'hyperliquid-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0.00015, taker: 0.00045 } },
   // Lighter's standard accounts pay none.
   lighter: { name: 'Lighter', chart: 'lighter-perp', networks: ['testnet'], test: 'Testnet', connect: 'wallet', fee: { maker: 0, taker: 0 } },
-  bitget: { name: 'Bitget', chart: 'bitget-perp', networks: ['mainnet'], test: 'Demo', connect: 'apiKey', passphrase: true, fee: { maker: 0.0002, taker: 0.0006 } },
-  gate: { name: 'Gate', chart: 'gate-perp', networks: ['mainnet'], test: 'Testnet', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0005 } },
+  bitget: { name: 'Bitget', chart: 'bitget-perp', spot: 'bitget-spot', networks: ['mainnet'], test: 'Demo', connect: 'apiKey', passphrase: true, fee: { maker: 0.0002, taker: 0.0006 } },
+  gate: { name: 'Gate', chart: 'gate-perp', spot: 'gate-spot', spotApart: true, networks: ['mainnet'], test: 'Testnet', connect: 'apiKey', fee: { maker: 0.0002, taker: 0.0005 } },
   // Training: paper trading on Binance's prices, the account kept by tradoor's server (venues/paper.ts).
   paper: { name: 'Training', chart: 'binance-perp', networks: ['testnet'], test: 'Training', connect: 'none', fee: { maker: 0.0002, taker: 0.0005 }, uncapped: true },
 };
@@ -80,6 +84,30 @@ export interface AccountRef {
   created: number;
   /** The tradoor account it is kept for (the server's one-way name of it): shown and opened only while that account is signed in. */
   holder?: string;
+}
+
+/**
+ * A spot market goes by its pair, `BTC/USDT`, where a perpetual goes by its coin alone, `BTC`: in orders, books,
+ * fills and markets alike, so the two never mix.
+ */
+export const isSpot = (coin: string): boolean => coin.includes('/');
+/** The coin a market trades: `BTC` of `BTC/USDT`, and of `BTC`. */
+export const baseOf = (coin: string): string => coin.split('/')[0]!;
+/** What tradoor's spot markets are priced in. */
+export const SPOT_QUOTE = 'USDT';
+export const spotPair = (base: string): string => `${base}/${SPOT_QUOTE}`;
+
+/** A coin an account owns on spot. */
+export interface Holding {
+  /** `BTC`. */
+  asset: string;
+  /** Its market, `BTC/USDT`; null where tradoor trades none for it (USDT itself, a coin with no such pair). */
+  coin: string | null;
+  amount: number;
+  /** Free to sell: the rest is held by open orders. */
+  available: number;
+  /** In USD, as the exchange last said it; 0 where it does not. */
+  value: number;
 }
 
 /** A market of a venue, by its coin: what sizes and prices it takes. */
@@ -175,6 +203,8 @@ export interface AccountState {
   fills: Fill[];
   /** For the tickets' coins: the leverage set, and the most a buy or a sell can be, in coins. */
   assetData: Record<string, { leverage: number; cross: boolean; maxBuy: number; maxSell: number }>;
+  /** What it owns on spot, where tradoor trades the exchange's spot; absent until read. */
+  holdings?: Holding[];
   /** A long and a short of one coin held apart (Bitget's hedge mode); else one position a coin, each order netted into it. */
   twoSided?: boolean;
   at: number;

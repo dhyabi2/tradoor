@@ -48,7 +48,7 @@ export interface Carried {
 }
 
 /** One request to an exchange's private REST API, through tradoor's server. */
-export async function carry(env: Env, exchange: string, demo: boolean, req: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; query?: string; body?: string; headers?: Record<string, string> }): Promise<Carried> {
+export async function carry(env: Env, exchange: string, demo: boolean, req: { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; query?: string; body?: string; headers?: Record<string, string> }): Promise<Carried> {
   let res: Response;
   try {
     res = await fetch(`/api/trade/${exchange}`, { method: 'POST', headers: { ...env.auth(), 'content-type': 'application/json' }, body: JSON.stringify({ query: '', body: '', headers: {}, ...req, demo }) });

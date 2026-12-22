@@ -1,6 +1,6 @@
 /**
- * Bitget in the trade worker: USDT perpetuals on its unified trading account
- * (UTA, API v3), on the real exchange or its demo. One hub a network: the
+ * Bitget in the trade worker: USDT perpetuals and spot on its unified trading
+ * account (UTA, API v3), on the real exchange or its demo. One hub a network: the
  * markets (read over public REST, which browsers may call), one public socket
  * for best bids and asks and the books a DOM draws. Each account has a
  * private socket of its own, logged in with an HMAC of its API secret:
@@ -15,14 +15,18 @@
  * leverage, a position's TP / SL, the orders open before this page, history —
  * and stands in for the socket's streams while it will not log in.
  *
+ * Spot trades on the same account, key and sockets, told apart by category: a
+ * symbol alone does not say (BTCUSDT is both). It takes market and limit
+ * orders; what the account owns is its `holdings`.
+ *
  * Every order carries tradoor's broker code: `apiCode` on the socket (see
  * `../broker.ts`), `X-CHANNEL-API-CODE` added by the server on REST.
  */
 import { BROKER } from '../broker';
-import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import { baseOf, isSpot, spotPair, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
 import { carry, hmac256b64, queryOf } from './rest';
-import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, TF_MS, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { emptyState, Follows, guard, isPartial, marketBound, num, partialSize, SPOT_UNREAD, spotRefusal, throttle, TF_MS, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
 export const BITGET: Record<Network, { ws: string; app: string }> = {
   mainnet: { ws: 'wss://ws.bitget.com/v3/ws', app: 'https://www.bitget.com' },
@@ -31,6 +35,9 @@ export const BITGET: Record<Network, { ws: string; app: string }> = {
 const REST = 'https://api.bitget.com';
 const CATEGORY = 'USDT-FUTURES';
 const WS_CATEGORY = 'usdt-futures';
+/** A coin's category, as REST names it and as the sockets do. */
+const categoryOf = (coin: string) => (isSpot(coin) ? 'SPOT' : CATEGORY);
+const wsCategoryOf = (coin: string) => (isSpot(coin) ? 'spot' : WS_CATEGORY);
 
 /** Bitget does not document how its REST API takes a stop (a trigger order), so tradoor sends none. */
 const NO_STOPS = 'Stop orders on Bitget are not in tradoor yet: place the entry with its TP / SL, or set the stop from the position';
@@ -176,7 +183,7 @@ const WORDS: Record<string, string> = {
   '45110': "Under Bitget's smallest order for this market",
   '43027': "Under Bitget's smallest order for this market",
   '40774': 'The account is in hedge mode and the order is not, or the other way round: switch it on Bitget',
-  '40014': "The API key lacks a permission this needs: on Bitget's API page give it UTA management read-write",
+  '40014': "The API key lacks a permission this needs: on Bitget's API page give it UTA trade and UTA management, read-write",
   '25232': 'Reduce only, and there is no position for it to reduce',
   '25212': 'That order id is in use',
   '22046': "Past Bitget's lowest price for now",
@@ -225,6 +232,8 @@ export class BitgetHub implements Hub {
   markets = new Map<string, MarketInfo>();
   byCoin = new Map<string, Market>();
   bySymbol = new Map<string, Market>();
+  /** The spot markets, by symbol: the perpetuals' share their names. */
+  spotBySymbol = new Map<string, Market>();
   books: Record<string, { bid: number; ask: number }> = {};
   /** Each coin's mark price, from its ticker: what a position's PnL is worked out at. */
   marks: Record<string, number> = {};
@@ -280,8 +289,38 @@ export class BitgetHub implements Hub {
       this.bySymbol.set(m.symbol, m);
       this.markets.set(coin, m);
     }
-    this.env.say({ t: 'markets', venue: 'bitget', network: this.network, markets: [...this.byCoin.values()].map(({ coin, szDecimals, pxDecimals, maxLeverage, minUsd }) => ({ coin, szDecimals, pxDecimals, maxLeverage, minUsd })) });
+    this.sayMarkets();
     void this.connect();
+    // After the perpetuals, which wait for nothing of spot's.
+    void this.startSpot();
+  }
+
+  private sayMarkets() {
+    this.env.say({ t: 'markets', venue: 'bitget', network: this.network, markets: [...this.byCoin.values()].map(({ coin, szDecimals, pxDecimals, maxLeverage, minUsd }) => ({ coin, szDecimals, pxDecimals, maxLeverage, minUsd })) });
+  }
+
+  /** The spot markets priced in USDT, read once; tried again every 30 s until they come. Its tokenised stocks are
+   *  left out: they trade by the US market's hours and their orders cannot be changed. */
+  private async startSpot() {
+    if (this.closed) return;
+    let list: any[];
+    try {
+      list = (await this.get('/api/v3/market/instruments?category=SPOT')) as any[];
+    } catch {
+      return void setTimeout(() => void this.startSpot(), 30_000);
+    }
+    for (const i of list) {
+      if (i.status !== 'online' || i.quoteCoin !== 'USDT' || i.isReality === 'yes') continue;
+      const pxDecimals = num(i.pricePrecision);
+      const szDecimals = num(i.quantityPrecision);
+      const m: Market = { coin: spotPair(i.baseCoin), symbol: i.symbol, szDecimals, pxDecimals, maxLeverage: 1, minUsd: num(i.minOrderAmount) || 1, tick: 10 ** -pxDecimals, step: 10 ** -szDecimals, minQty: num(i.minOrderQty) };
+      this.byCoin.set(m.coin, m);
+      this.spotBySymbol.set(m.symbol, m);
+      this.markets.set(m.coin, m);
+    }
+    this.sayMarkets();
+    this.follows.refresh();
+    for (const c of this.conns.values()) c.spotRead();
   }
 
   add(conn: Conn) {
@@ -315,7 +354,7 @@ export class BitgetHub implements Hub {
     if (this.open()) this.ws!.send(JSON.stringify(msg));
   }
 
-  private topics = (coins: Iterable<string>, topic: string) => [...coins].flatMap((c) => (this.byCoin.has(c) ? [{ instType: WS_CATEGORY, topic, symbol: this.byCoin.get(c)!.symbol }] : []));
+  private topics = (coins: Iterable<string>, topic: string) => [...coins].flatMap((c) => (this.byCoin.has(c) ? [{ instType: wsCategoryOf(c), topic, symbol: this.byCoin.get(c)!.symbol }] : []));
 
   /** Subscribes or not, fifty to a message: Bitget counts messages, fifty in five seconds. */
   private ask(op: 'subscribe' | 'unsubscribe', args: object[]) {
@@ -362,7 +401,7 @@ export class BitgetHub implements Hub {
 
   private onMessage(m: any) {
     if (!m?.arg || !Array.isArray(m.data)) return;
-    const market = this.bySymbol.get(m.arg.symbol);
+    const market = (m.arg.instType === 'spot' ? this.spotBySymbol : this.bySymbol).get(m.arg.symbol);
     if (!market) return;
     if (m.arg.topic === 'ticker') {
       const t = m.data[0];
@@ -422,7 +461,7 @@ export class BitgetHub implements Hub {
     const m = this.byCoin.get(coin);
     if (!m || !TF_MS[tf]) return [];
     const interval = tf.replace(/h$/, 'H').replace(/d$/, 'D');
-    const rows = (await this.get(`/api/v3/market/candles?category=${CATEGORY}&symbol=${m.symbol}&interval=${interval}&limit=${Math.min(count, 1000)}`)) as string[][];
+    const rows = (await this.get(`/api/v3/market/candles?category=${categoryOf(coin)}&symbol=${m.symbol}&interval=${interval}&limit=${Math.min(count, 1000)}`)) as string[][];
     return rows.map((r) => ({ t: num(r[0]), o: num(r[1]), h: num(r[2]), l: num(r[3]), c: num(r[4]), usd: num(r[6]) })).sort((a, b) => a.t - b.t);
   }
 
@@ -432,7 +471,7 @@ export class BitgetHub implements Hub {
     if (b && b.bid > 0 && b.ask > 0) return b;
     const m = this.byCoin.get(coin);
     if (!m) throw new Error(`${coin} is not traded on Bitget`);
-    const t = ((await this.get(`/api/v3/market/tickers?category=${CATEGORY}&symbol=${m.symbol}`)) as any[])[0];
+    const t = ((await this.get(`/api/v3/market/tickers?category=${categoryOf(coin)}&symbol=${m.symbol}`)) as any[])[0];
     const fresh = { bid: num(t?.bid1Price), ask: num(t?.ask1Price) };
     if (!(fresh.bid > 0 && fresh.ask > 0)) throw new Error(`No price for ${coin}`);
     return fresh;
@@ -477,6 +516,12 @@ export class BitgetConn implements Conn {
   /** Each market's leverage and margin as set on Bitget (its account settings), by symbol: a coin with no position open keeps what was set. */
   private setUp = new Map<string, { leverage: number; cross: boolean }>();
   private available = 0;
+  /** What the account owns, by coin, as Bitget last said it. */
+  private owned = new Map<string, Holding>();
+  /** Its open spot orders were read, or the key may not read them. */
+  private spotKnown = false;
+  /** tradoor's market orders on spot, sent as limits that fill at once or not at all. */
+  private atMarket = new Set<string>();
   private changed = throttle(50, () => {
     this.state.at = Date.now();
     this.hub.env.say({ t: 'state', account: this.ref.id, state: this.state });
@@ -535,6 +580,20 @@ export class BitgetConn implements Conn {
     this.ws = null;
   }
 
+  /** The spot markets came after the account: what it owns and its spot orders, read against them. */
+  spotRead() {
+    this.listHoldings();
+    if (this.ws) void this.snapshot(false);
+    this.balanceSoon();
+  }
+
+  /** An order's or a fill's market: spot's share the perpetuals' names, so its category says. */
+  private marketOf(o: any): Market | undefined {
+    const category = String(o.category ?? '').toLowerCase();
+    if (category === 'margin') return undefined;
+    return category === 'spot' ? this.hub.spotBySymbol?.get(o.symbol) : this.hub.bySymbol.get(o.symbol);
+  }
+
   private async readBalance() {
     if (!this.stopped && this.ref.mode === 'trade') this.readAssets(await this.rest('GET', '/api/v3/account/assets', {}).catch(() => null));
   }
@@ -586,13 +645,17 @@ export class BitgetConn implements Conn {
   private async snapshot(all: boolean, withSettings = all) {
     if (this.ref.mode !== 'trade') return;
     const get = (path: string, q: Record<string, string>) => this.rest('GET', path, q).catch(() => ({ error: 'locked', data: null }));
-    const [orders, exits, fills, positions, assets, settings] = await Promise.all([
+    const spot = !!this.hub.spotBySymbol?.size;
+    const none = Promise.resolve({ error: 'not read', data: null });
+    const [orders, exits, fills, positions, assets, settings, spotOrders, spotFills] = await Promise.all([
       get('/api/v3/trade/unfilled-orders', { category: CATEGORY, limit: '100' }),
       get('/api/v3/trade/unfilled-strategy-orders', { category: CATEGORY }),
       get('/api/v3/trade/fills', { category: CATEGORY, limit: '100' }),
       all ? get('/api/v3/position/current-position', { category: CATEGORY }) : Promise.resolve(null),
       all ? get('/api/v3/account/assets', {}) : Promise.resolve(null),
       withSettings ? get('/api/v3/account/settings', {}) : Promise.resolve(null),
+      spot ? get('/api/v3/trade/unfilled-orders', { category: 'SPOT', limit: '100' }) : none,
+      spot ? get('/api/v3/trade/fills', { category: 'SPOT', limit: '100' }) : none,
     ]);
     // The account's position mode, so an order is right with no position open to tell it.
     const mode = settings && !settings.error ? (settings.data?.holdMode ?? settings.data?.posMode) : undefined;
@@ -614,9 +677,12 @@ export class BitgetConn implements Conn {
       this.sizes(true);
       this.changed();
     }
-    if (!orders.error) this.readOrders(orders.data?.list ?? [], true);
+    if (!orders.error) this.readOrders(orders.data?.list ?? [], 'perp');
+    if (spot && (!spotOrders.error || /permission/i.test(spotOrders.error))) this.spotKnown = true;
+    if (!spotOrders.error) this.readOrders((spotOrders.data?.list ?? []).map((o: any) => ({ ...o, category: 'spot' })), 'spot');
     if (!exits.error) this.readExits(Array.isArray(exits.data) ? exits.data : (exits.data?.list ?? []), true);
     if (!fills.error) this.readFills(fills.data?.list ?? []);
+    if (!spotFills.error) this.readFills((spotFills.data?.list ?? []).map((f: any) => ({ ...f, category: 'spot' })));
     if (positions && !positions.error) this.readPositions(((positions.data?.list ?? []) as any[]).map(restPosition), true);
     this.readAssets(assets);
   }
@@ -676,8 +742,20 @@ export class BitgetConn implements Conn {
     const usdt = (a.coin as any[] | undefined)?.find((c) => c.coin === 'USDT');
     if (usdt || snapshot) this.available = num(usdt?.available);
     this.state.withdrawable = this.available;
-    this.sizes();
+    if (snapshot) this.owned.clear();
+    for (const c of (a.coin as any[] | undefined) ?? []) {
+      const amount = num(c.balance ?? c.equity);
+      if (amount > 0) this.owned.set(c.coin, { asset: c.coin, coin: null, amount, available: Math.min(amount, Math.max(0, num(c.available))), value: num(c.usdValue) });
+      else this.owned.delete(c.coin);
+    }
+    this.listHoldings();
+    this.sizes(true);
     this.changed();
+  }
+
+  /** What is owned, the most worth first, each with its market where tradoor trades one. */
+  private listHoldings() {
+    this.state.holdings = [...this.owned.values()].map((h) => ({ ...h, coin: this.hub.byCoin.has(spotPair(h.asset)) ? spotPair(h.asset) : null })).sort((x, y) => y.value - x.value);
   }
 
   private readPositions(list: any[], snapshot: boolean) {
@@ -717,7 +795,7 @@ export class BitgetConn implements Conn {
   }
 
   private readOrder(o: any): PastOrder | null {
-    const m = this.hub.bySymbol.get(o.symbol);
+    const m = this.marketOf(o);
     if (!m) return null;
     const qty = num(o.qty);
     return {
@@ -728,7 +806,7 @@ export class BitgetConn implements Conn {
       price: num(o.price) || num(o.avgPrice),
       size: Math.max(0, qty - num(o.cumExecQty)),
       origSize: qty,
-      kind: o.orderType === 'market' ? 'Market' : 'Limit',
+      kind: o.orderType === 'market' || this.atMarket.has(String(o.clientOid)) ? 'Market' : 'Limit',
       trigger: null,
       triggerCondition: '',
       // In hedge mode a close may say so by its side and posSide alone: a sell of the long, a buy of the short.
@@ -741,8 +819,9 @@ export class BitgetConn implements Conn {
     };
   }
 
-  private readOrders(list: any[], snapshot = false) {
-    if (snapshot) this.open.clear();
+  /** `whole`: every open order of that kind, so any other of it is gone. */
+  private readOrders(list: any[], whole: 'spot' | 'perp' | null = null) {
+    if (whole) for (const [id, o] of this.open) if (isSpot(o.coin) === (whole === 'spot')) this.open.delete(id);
     for (const o of list) {
       const r = this.readOrder(o);
       if (!r) continue;
@@ -769,7 +848,9 @@ export class BitgetConn implements Conn {
   private readExits(list: any[], snapshot = false) {
     if (snapshot) this.exitsOpen.clear();
     for (const o of list) {
-      const m = this.hub.bySymbol.get(o.symbol);
+      const found = this.marketOf(o);
+      // A TP / SL is a position's here: spot's own are left to Bitget.
+      const m = found && !isSpot(found.coin) ? found : undefined;
       const id = String(o.orderId);
       for (const leg of ['tp', 'sl']) this.exitsOpen.delete(`${id}:${leg}`);
       if (!m || (o.status !== undefined && o.status !== 'pending' && o.status !== 'live')) continue;
@@ -813,17 +894,19 @@ export class BitgetConn implements Conn {
     const known = new Set(this.state.fills.map((f) => f.tid));
     const fresh: Fill[] = [];
     for (const f of list) {
-      const m = this.hub.bySymbol.get(f.symbol);
+      const m = this.marketOf(f);
       const tid = this.idOf(`x${f.execId}`);
       if (!m || known.has(tid)) continue;
-      const fee = ((f.feeDetail ?? []) as any[]).reduce((s, d) => s + Math.abs(num(d.fee)), 0);
+      // A spot buy pays its fee in the coin bought: in USD, at the fill's price.
+      const spot = isSpot(m.coin);
+      const fee = ((f.feeDetail ?? []) as any[]).reduce((s, d) => s + Math.abs(num(d.fee)) * (spot ? this.usdOf(d.feeCoin, m.coin, num(f.execPrice)) : 1), 0);
       fresh.push({
         coin: m.coin,
         price: num(f.execPrice),
         size: num(f.execQty),
         buy: f.side === 'buy',
         time: num(f.execTime) || num(f.createdTime) || num(f.updatedTime),
-        dir: `${f.tradeSide === 'close' ? 'Close' : 'Open'} ${(f.holdSide ?? ((f.tradeSide === 'close') === (f.side === 'buy') ? 'short' : 'long')) === 'short' ? 'Short' : 'Long'}`,
+        dir: spot ? (f.side === 'buy' ? 'Buy' : 'Sell') : `${f.tradeSide === 'close' ? 'Close' : 'Open'} ${(f.holdSide ?? ((f.tradeSide === 'close') === (f.side === 'buy') ? 'short' : 'long')) === 'short' ? 'Short' : 'Long'}`,
         pnl: num(f.execPnl),
         fee,
         oid: this.idOf(String(f.orderId)),
@@ -836,6 +919,13 @@ export class BitgetConn implements Conn {
     if (!fresh.length) return;
     this.state.fills = [...fresh, ...this.state.fills].sort((a, b) => b.time - a.time).slice(0, 2000);
     this.changed();
+  }
+
+  /** What one of a coin is worth in USD, for a fee paid in it: the coin traded at its fill's price, another (BGB) at its holding's. */
+  private usdOf(feeCoin: unknown, coin: string, at: number): number {
+    if (feeCoin === baseOf(coin)) return at;
+    const h = this.owned.get(String(feeCoin));
+    return feeCoin === 'USDT' || !feeCoin ? 1 : h && h.amount > 0 ? h.value / h.amount : 0;
   }
 
   /** A new price: the most a buy or sell can be moves with it. */
@@ -868,6 +958,14 @@ export class BitgetConn implements Conn {
       const m = this.hub.byCoin.get(coin);
       if (!(mid > 0) || !m) continue;
       const prev = this.state.assetData[coin];
+      if (isSpot(coin)) {
+        // No leverage: a buy is what USDT is free, a sell what is owned and free.
+        const [maxBuy, maxSell] = [(this.owned.get('USDT')?.available ?? 0) / mid, this.owned.get(baseOf(coin))?.available ?? 0];
+        if (!force && prev && prev.maxSell === maxSell && Math.abs(prev.maxBuy - maxBuy) <= maxBuy * 1e-4) continue;
+        this.state.assetData[coin] = { leverage: 1, cross: false, maxBuy, maxSell };
+        any = true;
+        continue;
+      }
       const set = this.setUp.get(m.symbol);
       const lev = prev?.leverage || set?.leverage || Math.min(10, m.maxLeverage);
       const max = (this.available * lev) / mid;
@@ -881,18 +979,18 @@ export class BitgetConn implements Conn {
   // ---- requests over the private socket ----
 
   /** One request: its answer, or Bitget's refusal in words. A request is never sent twice. */
-  private async request(topic: string, args: object[], broker: boolean): Promise<{ error: string | null; data: any }> {
+  private async request(topic: string, args: object[], broker: boolean, coin = ''): Promise<{ error: string | null; data: any }> {
     if (this.ref.mode !== 'trade') return { error: 'Watching only: this account has no API key', data: null };
     if (this.stopped) this.subscribe();
     // The socket if it is logged in, or is within 100 ms; else REST, through tradoor's server. Never both: a request sent on the socket is not sent again.
     const up = await Promise.race([this.ready.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), SOCKET_WAIT_MS))]);
-    if (!up || !this.ws || this.ws.readyState !== WebSocket.OPEN) return this.overRest(topic, args as Record<string, string>[]);
+    if (!up || !this.ws || this.ws.readyState !== WebSocket.OPEN) return this.overRest(topic, args as Record<string, string>[], coin);
     const id = String(++this.seq);
     const reply = new Promise<any>((resolve) => {
       this.waiting.set(id, resolve);
       setTimeout(() => this.waiting.delete(id) && resolve({ event: 'error', code: 'timeout', msg: 'Bitget did not answer in 10 s: check the order before sending it again' }), 10_000);
     });
-    this.ws!.send(JSON.stringify({ op: 'trade', id, category: WS_CATEGORY, topic, args, ...(broker ? { apiCode: BROKER.bitget } : {}) }));
+    this.ws!.send(JSON.stringify({ op: 'trade', id, category: wsCategoryOf(coin), topic, args, ...(broker ? { apiCode: BROKER.bitget } : {}) }));
     const m = await reply;
     if (m.event === 'error' || String(m.code) !== '0') return { error: refusal(m.code, m.msg), data: m.args };
     // A batch answers per order: the first refusal is the batch's.
@@ -901,7 +999,7 @@ export class BitgetConn implements Conn {
   }
 
   /** A socket's request over REST, one order at a time (Bitget's REST batches are not documented): the first refusal is the lot's. */
-  private async overRest(topic: string, args: Record<string, string>[]): Promise<{ error: string | null; data: any }> {
+  private async overRest(topic: string, args: Record<string, string>[], coin: string): Promise<{ error: string | null; data: any }> {
     const path = REST_OF[topic];
     if (!path) return { error: `No REST route for ${topic}`, data: null };
     let first: string | null = null;
@@ -909,7 +1007,7 @@ export class BitgetConn implements Conn {
     for (const a of args) {
       let r: { error: string | null; data: any };
       try {
-        r = await this.rest('POST', path, topic.includes('place') ? restOrder(a) : { category: CATEGORY, ...a });
+        r = await this.rest('POST', path, { ...(topic.includes('place') ? restOrder(a) : a), category: categoryOf(coin) });
       } catch (e) {
         r = { error: e instanceof Error ? e.message : String(e), data: null };
       }
@@ -920,10 +1018,11 @@ export class BitgetConn implements Conn {
   }
 
   /** A request noted in the activity: sent, then how it went. */
-  private async run(what: string, topic: string, args: object[], broker: boolean, quiet = false): Promise<string | null> {
+  /** `coin`: whose market it is for, a perpetual's or spot's; a perpetual's when it is not said. */
+  private async run(what: string, topic: string, args: object[], broker: boolean, quiet = false, coin = ''): Promise<string | null> {
     const note = quiet ? () => {} : this.hub.env.activity(this.ref.id, what);
     note('sent', '');
-    const r = await this.request(topic, args, broker);
+    const r = await this.request(topic, args, broker, coin);
     note(r.error ? 'refused' : 'ok', r.error ?? 'accepted');
     return r.error;
   }
@@ -940,6 +1039,7 @@ export class BitgetConn implements Conn {
   async place(req: OrderRequest): Promise<string | null> {
     const m = this.hub.byCoin.get(req.coin);
     if (!m) return `${req.coin} is not traded on Bitget`;
+    if (isSpot(req.coin)) return this.placeSpot(m, req);
     if (req.kind === 'stop' || req.kind === 'stopLimit') return NO_STOPS;
     const g = req.guards;
     const book = await this.hub.best(req.coin).catch(() => this.hub.books[req.coin]);
@@ -964,7 +1064,39 @@ export class BitgetConn implements Conn {
     return this.run(what, 'place-order', [order], true);
   }
 
+  /**
+   * A spot order: a limit, or a market order sent as a limit that fills at once or not at all, no further from the
+   * best price than the slippage guard. Bitget's own market buy takes its size in USDT; this way both sides take coins.
+   */
+  private async placeSpot(m: Market, req: OrderRequest): Promise<string | null> {
+    const no = spotRefusal(req);
+    if (no) return no;
+    const book = await this.hub.best(req.coin).catch(() => this.hub.books[req.coin]);
+    const size = num(this.qty(m, req.size));
+    if (!(size > 0) || size < m.minQty) return `Below ${m.coin}'s smallest size on Bitget, ${Math.max(m.minQty, m.step)}`;
+    const market = req.kind === 'market';
+    const best = req.buy ? (book?.ask ?? 0) : (book?.bid ?? 0);
+    const not = guard(m, book, req.buy, size, market ? best : (req.price ?? 0), req.guards, false);
+    if (not) return not;
+    const id = clientOid();
+    if (market) this.atMarket.add(id);
+    const order: Record<string, string> = {
+      symbol: m.symbol, side: req.buy ? 'buy' : 'sell', qty: this.qty(m, req.size), orderType: 'limit', clientOid: id,
+      // Bitget refuses a limit past its own band: a market order's is brought inside it instead.
+      ...(market ? { price: this.px(m, marketBound(req, best)), timeInForce: 'ioc', pxAmendType: 'yes' } : { price: this.px(m, req.price ?? 0), timeInForce: TIF_IN[req.tif ?? 'Gtc'] ?? 'gtc' }),
+    };
+    return this.run(`${req.buy ? 'Buy' : 'Sell'} ${size} ${m.coin} ${market ? 'at market' : `@ ${req.price}`}`, 'place-order', [order], true, false, m.coin);
+  }
+
   async cancel(orders: { coin: string; oid: number }[]): Promise<string | null> {
+    const spot = orders.filter((o) => isSpot(o.coin));
+    if (spot.length) {
+      const no = await this.cancelIds(spot.flatMap((o) => (this.orderIds.has(o.oid) ? [{ orderId: this.orderIds.get(o.oid)! }] : [])), spot.length === 1 ? `Cancel ${spot[0]!.coin} order` : `Cancel ${spot.length} spot orders`, false, spot[0]!.coin);
+      // The perpetuals' are asked too, spot's refused or not.
+      const rest = orders.filter((o) => !isSpot(o.coin));
+      const other = rest.length ? await this.cancel(rest) : null;
+      return no ?? other;
+    }
     const ids = orders.flatMap((o) => (this.orderIds.has(o.oid) && !this.isExit(o.oid) ? [this.orderIds.get(o.oid)!] : []));
     // A TP / SL is a strategy order of Bitget's: REST only. One order may hold both legs: the one cancelled goes, the
     // other is placed again on its own, as it was (Bitget documents no way to clear one leg of it).
@@ -1017,11 +1149,11 @@ export class BitgetConn implements Conn {
   }
 
   /** Cancels twenty to a batch, as many batches as it takes: one refused stops none of the others. */
-  private async cancelIds(list: ({ orderId: string } | { clientOid: string })[], what: string, quiet = false): Promise<string | null> {
-    if (list.length === 1) return this.run(what, 'cancel-order', list, false, quiet);
+  private async cancelIds(list: ({ orderId: string } | { clientOid: string })[], what: string, quiet = false, coin = ''): Promise<string | null> {
+    if (list.length === 1) return this.run(what, 'cancel-order', list, false, quiet, coin);
     let first: string | null = null;
     for (let i = 0; i < list.length; i += 20) {
-      const no = await this.run(what, 'batch-cancel', list.slice(i, i + 20), false, quiet);
+      const no = await this.run(what, 'batch-cancel', list.slice(i, i + 20), false, quiet, coin);
       first ??= no;
     }
     return first;
@@ -1038,7 +1170,7 @@ export class BitgetConn implements Conn {
       void this.snapshot(false);
       return r.error;
     }
-    return this.run(`Move ${o.coin} ${o.buy ? 'buy' : 'sell'} to ${price}`, 'modify-order', [{ orderId, symbol: m.symbol, price: this.px(m, price), autoCancel: 'no' }], false);
+    return this.run(`Move ${o.coin} ${o.buy ? 'buy' : 'sell'} to ${price}`, 'modify-order', [{ orderId, symbol: m.symbol, price: this.px(m, price), autoCancel: 'no' }], false, false, o.coin);
   }
 
   async leverage(coin: string, lev: number, cross: boolean): Promise<string | null> {
@@ -1104,9 +1236,12 @@ export class BitgetConn implements Conn {
     const closes = (o: OpenOrder) => (coin === null || o.coin === coin) && (long === undefined || o.buy !== long);
     // The kill switch takes the entries off first, as Training and Hyperliquid do: one resting while the positions
     // closed could fill and open one again. One coin closed keeps its entries.
-    const entries = coin === null ? [...this.open.entries()].filter(([, o]) => !o.reduceOnly).map(([orderId]) => ({ orderId })) : [];
-    if (entries.length) {
-      const no = await this.cancelIds(entries, 'Cancel every order');
+    if (coin === null && this.hub.spotBySymbol && !this.spotKnown) errors.push(SPOT_UNREAD);
+    // Spot's orders go with them; the coins owned are no position, and stay.
+    for (const spot of [false, true]) {
+      const entries = coin === null ? [...this.open.entries()].filter(([, o]) => !o.reduceOnly && isSpot(o.coin) === spot) : [];
+      if (!entries.length) continue;
+      const no = await this.cancelIds(entries.map(([orderId]) => ({ orderId })), spot ? 'Cancel every spot order' : 'Cancel every order', false, entries[0]![1].coin);
       if (no) errors.push(no);
     }
     await Promise.all(
@@ -1133,8 +1268,9 @@ export class BitgetConn implements Conn {
 
   async history(): Promise<PastOrder[]> {
     const past = new Map<number, PastOrder>(this.closed.map((o) => [o.oid, o]));
-    const r = await this.rest('GET', '/api/v3/trade/history-orders', { category: CATEGORY, limit: '100' }).catch(() => null);
-    for (const o of (r?.data?.list ?? []) as any[]) {
+    const read = (category: string) => this.rest('GET', '/api/v3/trade/history-orders', { category, limit: '100' }).catch(() => null);
+    const [perp, spot] = await Promise.all([read(CATEGORY), this.hub.spotBySymbol?.size ? read('SPOT') : null]);
+    for (const o of [...(perp?.data?.list ?? []), ...(spot?.data?.list ?? []).map((x: any) => ({ ...x, category: 'spot' }))] as any[]) {
       const x = this.readOrder(o);
       if (x) past.set(x.oid, x);
     }

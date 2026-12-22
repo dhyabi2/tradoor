@@ -48,6 +48,20 @@ export function orderLiq(o: { entry: number; size: number; long: boolean; levera
 }
 
 /**
+ * A TP's or stop's ROI as its box shows it, in percent of the margin: negative where it closes at a loss.
+ * A stop in profit carries a plus, as an unsigned one typed is a loss (`roiTyped`).
+ */
+export const roiText = (tp: boolean, roi: number) => `${!tp && roi > 0 ? '+' : ''}${(roi * 100).toFixed(2)}`;
+
+/** The ROI typed in that box, as a fraction; null while it is no number yet. A stop's without a sign is a loss: 50 is −50%. */
+export function roiTyped(tp: boolean, text: string): number | null {
+  const t = text.trim().replace('−', '-');
+  const v = t ? Number(t) / 100 : NaN;
+  if (!Number.isFinite(v)) return null;
+  return !tp && !/^[+-]/.test(t) ? -v : v;
+}
+
+/**
  * What a position makes or loses closed at `price`, after the closing fee (a fraction of what it closes),
  * and that as a share of its margin (null without one): a TP's or an SL's estimate before it is set.
  */

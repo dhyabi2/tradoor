@@ -680,7 +680,9 @@ a.om-wallet { text-decoration: none; }
 .om-dlg-chips button.on { border-color: var(--primary); color: var(--text); }
 .om-dlg-say { margin: 0; padding: 4px 8px; background: var(--surface-2); color: var(--muted); line-height: 1.45; }
 .om-dlg-say.bad { color: var(--bear); }
-.om-dlg-say.est { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+/* Two lines are kept under each side, whatever it says: typed or on a new price, the panel stays where it is. */
+.om-dlg-side .om-dlg-say { display: flex; align-items: center; min-height: calc(2lh + 8px); }
+.om-dlg-say.est > span { flex: 1; display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 8px; white-space: nowrap; }
 .om-dlg-say b { font-weight: 700; }
 .om-dlg-say b.hi { color: var(--text); }
 .om-dlg-acts { display: flex; justify-content: flex-end; gap: 8px; }
@@ -696,6 +698,8 @@ a.om-wallet { text-decoration: none; }
 .om-dlg-side.tp h4 { color: var(--bull); }
 .om-dlg-side.sl h4 { color: var(--bear); }
 .om-dlg-side .om-slide { flex: none; margin: 2px 6px; }
+/* The bubble stays inside the panel at both ends: past its edge it brought a scrollbar, and the panel jumped from under the pointer. */
+.om-dlg-side .om-slide em { left: calc(var(--at) * 100%); transform: translateX(calc(var(--at) * -100%)); }
 .om-dlg-hint { margin: 0; }
 .om-dlg-part { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .om-dlg-part .tb { margin-left: auto; }

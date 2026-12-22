@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assert, assertAlmostEquals, assertEquals } from 'jsr:@std/assert@1';
-import { covers, distance, exitPnl, guardAt, guardPrice, markOf, orderLiq, stopsOf } from './liq.ts';
+import { covers, distance, exitPnl, guardAt, guardPrice, markOf, orderLiq, roiText, roiTyped, stopsOf } from './liq.ts';
 import type { OpenOrder } from './protocol.ts';
 
 const stop = (o: Partial<OpenOrder>): OpenOrder => ({ coin: 'BTC', oid: 1, cloid: null, buy: false, price: 0, size: 1, origSize: 1, kind: 'Stop Market', trigger: 40000, triggerCondition: '', reduceOnly: true, positionTpsl: false, tif: null, time: 0, ...o });
@@ -61,4 +61,15 @@ Deno.test('a TP or SL says what the position makes or loses there, after the fee
   // At 105 it loses 10 and the fee; without margin, no share.
   assertAlmostEquals(exitPnl({ entry: 100, size: -2, margin: 0, price: 105, fee: 0 }).pnl, -10);
   assertEquals(exitPnl({ entry: 100, size: -2, margin: 0, price: 105, fee: 0 }).roe, null);
+});
+
+Deno.test('a TP or stop box shows its ROI with the sign of what it makes, and reads back the same', () => {
+  assertEquals(roiText(true, 0.5), '50.00');
+  assertEquals(roiText(true, -122.747), '-12274.70', 'a take profit under a long\'s entry loses');
+  assertEquals(roiText(false, -1.2831), '-128.31');
+  assertEquals(roiText(false, 0.05), '+5.00', 'a stop in profit');
+  for (const tp of [true, false]) for (const r of [0.05, -0.05]) assertAlmostEquals(roiTyped(tp, roiText(tp, r))!, r, 1e-12);
+  assertEquals(roiTyped(false, '50'), -0.5, 'a stop typed without a sign is a loss');
+  assertEquals(roiTyped(true, '50'), 0.5);
+  for (const t of ['', ' ', '-', '+', 'x']) assertEquals(roiTyped(true, t), null);
 });

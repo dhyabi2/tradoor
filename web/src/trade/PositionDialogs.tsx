@@ -11,7 +11,7 @@ import { toast } from '../lib/toasts';
 import { cancel, closePrefs, exits, flatten, order } from './client';
 import { coins, pct, price, usd } from './format';
 import { unread } from './price-text';
-import { exitPnl } from './liq';
+import { exitPnl, roiText, roiTyped } from './liq';
 import { isExit, VENUE_INFO, type AccountRef, type OpenOrder, type Position } from './protocol';
 import { Slider } from './Slider';
 
@@ -144,22 +144,29 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
   const side = (tp: boolean) => {
     const was = own(tp)?.trigger ?? null;
     const [px, setPx] = createSignal(was ? String(was) : '');
-    const [roi, setRoi] = createSignal(was ? (Math.abs(roiAt(was)) * 100).toFixed(2) : '');
-    const fromPrice = (v: string) => (setPx(v), setRoi(n(v) > 0 ? (Math.abs(roiAt(n(v))) * 100).toFixed(2) : ''));
+    const [roi, setRoi] = createSignal(was ? roiText(tp, roiAt(was)) : '');
+    const fromPrice = (v: string) => (setPx(v), setRoi(n(v) > 0 ? roiText(tp, roiAt(n(v))) : ''));
     const fromRoi = (v: string) => {
       setRoi(v);
-      const r = n(v) / 100;
-      setPx(v.trim() && r >= 0 ? String(Number(priceAt(tp ? r : -r).toPrecision(6))) : '');
+      const r = roiTyped(tp, v);
+      const to = r === null ? 0 : priceAt(r);
+      setPx(to > 0 ? String(Number(to.toPrecision(6))) : '');
     };
-    return { tp, was, px, roi, fromPrice, fromRoi, top: tp ? 1.5 : 0.75 };
+    /** How far along its slider it is, in percent: a TP's gain, a stop's loss; nothing on the other side of the entry. */
+    const along = () => Math.max(0, (roiTyped(tp, roi()) ?? 0) * (tp ? 100 : -100));
+    const slide = (v: number) => fromRoi(`${tp || !v ? '' : '-'}${v.toFixed(1)}`);
+    const bubble = () => `${((roiTyped(tp, roi()) ?? 0) * 100).toFixed(1).replace(/^-/, '−').replace(/^(?=[1-9]|0\.[1-9])/, '+')}%`;
+    return { tp, was, px, roi, fromPrice, fromRoi, along, slide, bubble, top: tp ? 150 : 75 };
   };
   const tp = side(true);
   const sl = side(false);
   /** Against the price now, as the exchange takes them: a long's TP over it and its stop under it, a short's the other way. */
   const wrong = (s: ReturnType<typeof side>) => n(s.px()) > 0 && props.mark > 0 && (s.tp === p().size > 0) === n(s.px()) < props.mark;
+  /** Something is typed, but it comes to no price (a lone minus as a ROI, too): never saved as if the side were empty, which takes it off. */
+  const noPrice = (s: ReturnType<typeof side>) => unread(s.px()) || (s.roi().trim() !== '' && !(n(s.px()) > 0));
   const say = (s: ReturnType<typeof side>) => {
     const at = n(s.px());
-    if (unread(s.px())) return tl('Not a price: write it as 44500.5');
+    if (noPrice(s)) return tl('Not a price: write it as 44500.5');
     if (!(at > 0)) return s.was && !part() ? tl('Taken off when you save') : s.tp ? tl('No take profit') : tl('No stop');
     if (wrong(s)) return tlf(s.tp ? "A {0}'s take profit goes {1} the price now ({2})" : "A {0}'s stop goes {1} the price now ({2})", tl(p().size > 0 ? 'long' : 'short'), tl(s.tp === p().size > 0 ? 'above' : 'below'), price(props.mark));
     const e = exitPnl({ entry: p().entry, size: signed(), margin: margin(), price: at, fee: feeOf(props.a) });
@@ -179,7 +186,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
       </>
     );
   };
-  const bad = () => unread(tp.px()) || unread(sl.px()) || wrong(tp) || wrong(sl) || (part() && !(shown() > 0)) || (part() && !(n(tp.px()) > 0) && !(n(sl.px()) > 0));
+  const bad = () => noPrice(tp) || noPrice(sl) || wrong(tp) || wrong(sl) || (part() && !(shown() > 0)) || (part() && !(n(tp.px()) > 0) && !(n(sl.px()) > 0));
   const save = async () => {
     setBusy(true);
     const t = n(tp.px()) > 0 ? n(tp.px()) : null;
@@ -250,9 +257,9 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
                 <i>%</i>
               </label>
             </div>
-            <Slider value={Math.min(1, n(s.roi()) / 100 / s.top)} set={(f) => s.fromRoi((f * s.top * 100).toFixed(1))} text={`${s.tp ? '+' : '−'}${(n(s.roi()) || 0).toFixed(1)}%`} step={(dir, big) => s.fromRoi(Math.max(0, n(s.roi()) + dir * (big ? 10 : 1)).toFixed(1))} tip={s.tp ? 'ROI on the margin, 0 to 150%' : 'ROI on the margin, 0 to 75%'} />
-            <p class="om-dlg-say" classList={{ bad: wrong(s) || unread(s.px()), est: n(s.px()) > 0 && !wrong(s) }} data-tip={n(s.px()) > 0 && !wrong(s) ? 'When the price reaches it, a market order closes this much. The estimate counts the fee' : undefined}>
-              {say(s)}
+            <Slider value={Math.min(1, s.along() / s.top)} set={(f) => s.slide(f * s.top)} text={s.bubble()} step={(dir, big) => s.slide(Math.max(0, s.along() + dir * (big ? 10 : 1)))} tip={s.tp ? 'ROI on the margin, 0 to 150%' : 'ROI on the margin, 0 to 75%'} />
+            <p class="om-dlg-say" classList={{ bad: wrong(s) || noPrice(s), est: n(s.px()) > 0 && !wrong(s) }} data-tip={n(s.px()) > 0 && !wrong(s) ? 'When the price reaches it, a market order closes this much. The estimate counts the fee' : undefined}>
+              <span>{say(s)}</span>
             </p>
             <For each={partials(s.tp)}>
               {(o) => {
@@ -271,10 +278,10 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
           </section>
         )}
       </For>
-      {/* Said only while a box waits for a click on the chart. */}
-      <Show when={focus()}>
-        <p class="dim om-dlg-hint">{tl(focus() === 'tp' ? 'Click the chart to set the take profit there' : 'Click the chart to set the stop there')}</p>
-      </Show>
+      {/* Said only while a box waits for a click on the chart; its line is kept, so the panel does not jump as the focus moves. */}
+      <p class="dim om-dlg-hint" style={{ visibility: focus() ? 'visible' : 'hidden' }}>
+        {tl(focus() === 'sl' ? 'Click the chart to set the stop there' : 'Click the chart to set the take profit there')}
+      </p>
       <div class="om-dlg-acts">
         <button class="tb" onClick={() => props.onClose()}>
           {tl('Cancel')}

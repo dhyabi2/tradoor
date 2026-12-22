@@ -106,7 +106,7 @@ test("price-triggered orders: the whole position's TP and SL, and a partial stop
     t(1, 1, '47000', { size: 0, close: true, reduce_only: true }, 'close-long-position'),
     t(2, 2, '44000', { size: 0, close: true, reduce_only: true }, 'close-long-position'),
     t(3, 2, '43633', { size: -40, reduce_only: true }, 'plan-close-long-position'),
-  ], true);
+  ]);
   const by = (p: number) => state().orders.find((o) => o.trigger === p)!;
   assertEquals([by(47_000).kind, by(47_000).buy, by(47_000).size, by(47_000).positionTpsl, by(47_000).triggerCondition], ['Take Profit Market', false, 0.01, true, '≥ 47000']);
   assertEquals([by(44_000).kind, by(44_000).positionTpsl, by(44_000).triggerCondition], ['Stop Market', true, '≤ 44000']);
@@ -172,7 +172,7 @@ test('an order is moved and cancelled on the socket by its id; a TP / SL is plac
     ['futures.order_amend', { order_id: '4872460', price: '43950.0' }],
     ['futures.order_cancel', { order_id: '4872460' }],
   ]);
-  c.readTriggers([{ id: 77, status: 'open', order_type: 'close-long-position', create_time: 1, initial: { contract: 'BTC_USDT', size: 0, price: '0', tif: 'ioc', close: true, reduce_only: true, text: 't-old', id: 5, status: 'open' }, trigger: { strategy_type: 0, price_type: 1, price: '44000', rule: 2 } }], true);
+  c.readTriggers([{ id: 77, status: 'open', order_type: 'close-long-position', create_time: 1, initial: { contract: 'BTC_USDT', size: 0, price: '0', tif: 'ioc', close: true, reduce_only: true, text: 't-old', id: 5, status: 'open' }, trigger: { strategy_type: 0, price_type: 1, price: '44000', rule: 2 } }]);
   const stop = c.state.orders.find((o: any) => o.trigger === 44_000);
   rest.length = 0;
   assertEquals(await c.move(stop, 44_100), null);
@@ -213,12 +213,14 @@ test('the kill switch sends at most FLATTEN_AT_ONCE requests at a time, and ever
 });
 
 test("a stop-limit moved by its trigger takes its limit along, the gap kept; a market stop's limit stays 0", async () => {
-  const { c, rest } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
-  await c.readAccount();
-  c.readTriggers([
+  // Listed too: the read after the first move must not lose the second.
+  const stops = [
     { id: 81, status: 'open', create_time: 1, initial: { contract: 'BTC_USDT', size: 100, price: '46010', tif: 'gtc', text: 't-sl' }, trigger: { strategy_type: 0, price_type: 0, price: '46000', rule: 1 } },
     { id: 82, status: 'open', create_time: 2, initial: { contract: 'BTC_USDT', size: 100, price: '0', tif: 'ioc', text: 't-sm' }, trigger: { strategy_type: 0, price_type: 0, price: '46500', rule: 1 } },
-  ], true);
+  ];
+  const { c, rest } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION], '/price_orders': stops } });
+  await c.readAccount();
+  c.readTriggers(stops);
   const stopLimit = c.state.orders.find((o: any) => o.trigger === 46_000);
   const stopMarket = c.state.orders.find((o: any) => o.trigger === 46_500);
   rest.length = 0;
@@ -285,4 +287,26 @@ test('several cancelled at once: one refused stops none of the others', async ()
   c.request = async (...a: any[]) => (await real(...a), a[1].order_id === '4872460' ? 'refused' : null);
   assertEquals(await c.cancel(c.state.orders.map((o: OpenOrder) => ({ coin: 'BTC', oid: o.oid }))), 'refused');
   assertEquals(sent.length, 2);
+});
+
+test('a list of open orders that Gate made before a push came, landing after it, neither brings back a cancelled order nor drops a new one', async () => {
+  const NEW = { ...ORDER, id: 4_872_470, id_string: '4872470', text: 't-new' };
+  let answer: (v: any) => void = () => {};
+  const { c, state } = conn();
+  c.onMessage(update('futures.orders', [ORDER]));
+  // The list asked for while the order was open, held back until the pushes are in.
+  c.rest = (_m: string, path: string) => (path === '/orders' ? new Promise((r) => (answer = r)) : Promise.resolve({ error: null, data: [] }));
+  const read = c.snapshot();
+  c.onMessage(update('futures.orders', [{ ...ORDER, status: 'finished', finish_as: 'cancelled' }, NEW]));
+  answer({ error: null, data: [ORDER] });
+  await read;
+  assertEquals(state().orders.map((o) => o.cloid), ['t-new']);
+});
+
+test('a TP / SL replaced, the old one refused its cancel: said, not two left firing unsaid', async () => {
+  const { c } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+  await c.readAccount();
+  c.readTriggers([{ id: 77, status: 'open', order_type: 'close-long-position', create_time: 1, initial: { contract: 'BTC_USDT', size: 0, price: '0', tif: 'ioc', close: true, reduce_only: true, text: 't-old' }, trigger: { strategy_type: 0, price_type: 1, price: '44000', rule: 2 } }]);
+  c.rest = async (method: string) => (method === 'DELETE' ? { error: 'Server busy (SERVER_ERROR)', data: null } : { error: null, data: method === 'GET' ? [] : {} });
+  assertEquals(await c.exits('BTC', null, 44_200), 'SL set at 44200, but the old one at 44000 stays: Server busy (SERVER_ERROR)');
 });

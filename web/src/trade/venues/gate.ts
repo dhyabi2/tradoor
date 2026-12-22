@@ -374,6 +374,14 @@ export class GateConn implements Conn {
   /** Price-triggered orders (TP / SL, stops) as Gate lists them, by id: kept whole to place again when moved. */
   private triggers = new Map<string, any>();
   private closed: PastOrder[] = [];
+  /**
+   * What a list read over REST must not undo: a list Gate made before a push came may land after it. Each push of
+   * an order is numbered; a list keeps an order pushed since it was asked for, and leaves out one pushed finished.
+   */
+  private pushes = 0;
+  private pushed = new Map<string, number>();
+  /** The latest read of the price-triggered orders asked for: an older one landing later is dropped. */
+  private triggerReads = 0;
   private kids = new Set<string>();
   private available = 0;
   private changed = throttle(50, () => {
@@ -524,9 +532,9 @@ export class GateConn implements Conn {
   /** Everything read over REST: the figures and positions, open orders, TP / SL and stops, the latest fills. */
   private async snapshot() {
     if (this.ref.mode !== 'trade') return;
-    const [orders, triggers, fills] = await Promise.all([this.rest('GET', '/orders', { status: 'open', limit: 100 }), this.rest('GET', '/price_orders', { status: 'open', limit: 100 }), this.rest('GET', '/my_trades', { limit: 100 }), this.readAccount()]);
-    if (!orders.error) this.readOrders(orders.data ?? [], true);
-    if (!triggers.error) this.readTriggers(triggers.data ?? [], true);
+    const asked = this.pushes;
+    const [orders, fills] = await Promise.all([this.rest('GET', '/orders', { status: 'open', limit: 100 }), this.rest('GET', '/my_trades', { limit: 100 }), this.readTriggerOrders(), this.readAccount()]);
+    if (!orders.error) this.readOrders(orders.data ?? [], asked);
     if (!fills.error) this.readFills(fills.data ?? []);
   }
 
@@ -587,9 +595,9 @@ export class GateConn implements Conn {
     }
     if (m.event !== 'update' || !m.result) return;
     const list = Array.isArray(m.result) ? m.result : [m.result];
-    if (m.channel === 'futures.orders') this.readOrders(list, false);
+    if (m.channel === 'futures.orders') this.readOrders(list);
     else if (m.channel === 'futures.usertrades') this.readFills(list);
-    else if (m.channel === 'futures.autoorders') void this.rest('GET', '/price_orders', { status: 'open', limit: 100 }).then((r) => !r.error && this.readTriggers(r.data ?? [], true));
+    else if (m.channel === 'futures.autoorders') void this.readTriggerOrders();
     // Positions and balance pushes carry what changed, not all of it: the account is read afresh.
     if (m.channel === 'futures.positions' || m.channel === 'futures.balances' || m.channel === 'futures.usertrades') this.refresh();
   }
@@ -620,12 +628,21 @@ export class GateConn implements Conn {
     };
   }
 
-  private readOrders(list: any[], snapshot: boolean) {
-    if (snapshot) this.open.clear();
+  /** Orders pushed, or (`asked`: the pushes seen when it was asked for) the open ones listed. */
+  private readOrders(list: any[], asked?: number) {
+    const snapshot = asked !== undefined;
+    if (snapshot) for (const id of this.open.keys()) if (!((this.pushed.get(id) ?? 0) > asked)) this.open.delete(id);
     for (const o of list) {
       const r = this.readOrder(o);
       if (!r) continue;
       const id = String(o.id_string ?? o.id);
+      if (snapshot) {
+        // Pushed since it was asked for: the push is the newer word.
+        if ((this.pushed.get(id) ?? 0) > asked) continue;
+      } else {
+        this.pushed.set(id, ++this.pushes);
+        if (this.pushed.size > 500) this.pushed.delete(this.pushed.keys().next().value!);
+      }
       if (o.status === 'open') {
         const { status: _s, statusTime: _t, ...open } = r;
         this.open.set(id, open);
@@ -639,9 +656,15 @@ export class GateConn implements Conn {
     this.listOrders();
   }
 
-  /** Price-triggered orders: a position's TP / SL, a part of it, or a stop to open or add. */
-  private readTriggers(list: any[], snapshot: boolean) {
-    if (snapshot) this.triggers.clear();
+  /** Price-triggered orders: a position's TP / SL, a part of it, or a stop to open or add. Only the latest read asked for is kept. */
+  private async readTriggerOrders() {
+    const n = ++this.triggerReads;
+    const r = await this.rest('GET', '/price_orders', { status: 'open', limit: 100 });
+    if (!r.error && n === this.triggerReads) this.readTriggers(r.data ?? []);
+  }
+
+  private readTriggers(list: any[]) {
+    this.triggers.clear();
     for (const t of list) if (t.status === 'open') this.triggers.set(String(t.id), t);
     this.listOrders();
   }
@@ -932,7 +955,11 @@ export class GateConn implements Conn {
         const r = await place(isTp, at, null);
         first ??= r.error;
         if (r.error) continue;
-        for (const o of old) await this.rest('DELETE', `/price_orders/${this.orderIds.get(o.oid)!.slice(1)}`);
+        for (const o of old) {
+          // The old one left in place would fire beside the new: said, so it can be cancelled by hand.
+          const gone = await this.rest('DELETE', `/price_orders/${this.orderIds.get(o.oid)!.slice(1)}`);
+          if (gone.error && !/ORDER_NOT_FOUND/.test(gone.error)) first ??= `${isTp ? 'TP' : 'SL'} set at ${at}, but the old one at ${o.trigger} stays: ${gone.error}`;
+        }
       }
     }
     void this.snapshot();

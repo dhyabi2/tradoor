@@ -9,6 +9,7 @@ import { baseOf, DEFAULT_GUARDS, isSpot, spotPair, type AccountRef, type Account
 import { BitgetConn } from './bitget.ts';
 import { GateConn } from './gate.ts';
 import { GateSpotHub } from './gate-spot.ts';
+import type { Child } from './common.ts';
 
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
 const ref = (venue: string) => ({ id: 'acct', venue, network: 'testnet', owner: 'k', label: venue, mode: 'trade', agent: 'k' }) as unknown as AccountRef;
@@ -258,4 +259,83 @@ test('Gate: a list of spot orders read before a push came never undoes it', asyn
   land();
   await read;
   assertEquals(state().orders.map((o) => o.cloid).sort(), ['t-2', 't-3']);
+});
+
+// ---- algorithms ----
+
+const child = (o: Partial<Child> = {}): Child => ({ id: 't-td1', coin: 'BTC/USDT', buy: true, size: 0.01, price: 44_000, tif: 'Alo', reduceOnly: false, ...o });
+
+test("Bitget: an algo's orders on spot are placed, moved and cancelled on spot, never on the perpetual of the same symbol, hedge mode or not", async () => {
+  for (const hedge of [false, true]) {
+    const { c, sent } = bitget();
+    c.hedge = hedge;
+    assertEquals(await c.childPlace([child()], null), null);
+    assertEquals(await c.childPlace(Array.from({ length: 25 }, (_, i) => child({ id: `td${i}`, tif: 'Ioc', buy: false })), null), null);
+    assertEquals(await c.childMove(child({ price: 44_100, size: 0.004 }), null), null);
+    assertEquals(await c.childCancel([child()], null), null);
+    assertEquals(await c.childCancel([child(), child({ id: 'td2' })], null), null);
+    assertEquals(sent.map((m) => [m.category, m.topic, m.args.length]), [['spot', 'place-order', 1], ['spot', 'batch-place', 20], ['spot', 'batch-place', 5], ['spot', 'modify-order', 1], ['spot', 'cancel-order', 1], ['spot', 'batch-cancel', 2]]);
+    assertEquals(sent[0].args[0], { symbol: 'BTCUSDT', side: 'buy', qty: '0.010000', orderType: 'limit', price: '44000.00', timeInForce: 'post_only', clientOid: 't-td1' });
+    assertEquals([sent[1].args[0].side, sent[1].args[0].timeInForce, sent[1].args[0].pxAmendType, sent[1].args[0].posSide], ['sell', 'ioc', 'yes', undefined]);
+    // The price alone: partly filled, the order keeps the size it was placed with.
+    assertEquals(sent[3].args[0], { clientOid: 't-td1', symbol: 'BTCUSDT', price: '44100.00', autoCancel: 'no' });
+    sent.length = 0;
+    assertStringIncludes(await c.childPlace([child({ reduceOnly: true })], null), 'only ever sells what you own');
+    assertEquals(sent.length, 0);
+    // A perpetual's go where they went.
+    await c.childPlace([child({ coin: 'BTC' })], null);
+    assertEquals(sent[0].category, 'usdt-futures');
+  }
+});
+
+test("Bitget: with no socket an algo's spot orders go over REST under SPOT", async () => {
+  const { c, rest } = bitget();
+  c.ws = null;
+  c.ready = new Promise(() => {});
+  await c.childPlace([child(), child({ id: 'td2' })], null);
+  await c.childMove(child(), null);
+  await c.childCancel([child()], null);
+  assertEquals(rest.filter((r) => r.method === 'POST').map((r) => [r.path.split('/').pop(), r.params.category]), [['place-order', 'SPOT'], ['place-order', 'SPOT'], ['modify-order', 'SPOT'], ['cancel-order', 'SPOT']]);
+});
+
+test("Gate: an algo's orders on spot go out on spot's socket, moved and cancelled by id, or by text before Gate shows them", async () => {
+  const { c, sent, futures, push } = gate();
+  assertEquals(c.tick('BTC/USDT'), 0.1);
+  assertEquals(await c.childPlace([child()], null), null);
+  assertEquals(await c.childCancel([child()], null), null);
+  push('spot.orders', [{ id: '77', text: 't-td1', event: 'put', currency_pair: 'BTC_USDT', type: 'limit', side: 'buy', amount: '0.01', price: '44000', time_in_force: 'poc', left: '0.004', create_time_ms: '1700000000123' }]);
+  assertEquals(await c.childMove(child({ price: 44_100, size: 0.004 }), null), null);
+  assertEquals(await c.childCancel([child()], null), null);
+  assertEquals(sent.map((m) => [m.channel, m.payload.req_param]), [
+    ['spot.order_place', { text: 't-td1', currency_pair: 'BTC_USDT', type: 'limit', side: 'buy', amount: '0.01000', price: '44000.0', time_in_force: 'poc' }],
+    ['spot.order_cancel', { order_id: 't-td1', currency_pair: 'BTC_USDT' }],
+    ['spot.order_amend', { order_id: '77', currency_pair: 'BTC_USDT', price: '44100.0' }],
+    ['spot.order_cancel', { order_id: '77', currency_pair: 'BTC_USDT' }],
+  ]);
+  assertEquals(futures.length, 0);
+  assertStringIncludes(await c.childPlace([child({ reduceOnly: true })], null), 'only ever sells what you own');
+});
+
+test("an algo's spot order over is counted by what it filled, told of its end before its fills", () => {
+  const g = gate();
+  g.push('spot.orders', [{ id: '77', text: 't-td1', event: 'finish', finish_as: 'cancelled', currency_pair: 'BTC_USDT', type: 'limit', side: 'buy', amount: '0.01', price: '44000', time_in_force: 'poc', left: '0.004', create_time_ms: '1700000000123' }]);
+  const s = g.c.childState(child());
+  assertEquals([s.open, s.known, Math.round(s.filled * 1e6) / 1e6], [false, true, 0.006]);
+  const b = bitget();
+  b.push('order', [{ symbol: 'BTCUSDT', category: 'spot', orderId: '1', clientOid: 't-td1', side: 'buy', orderType: 'limit', price: '44000', qty: '0.01', cumExecQty: '0.01', orderStatus: 'filled', timeInForce: 'post_only', createdTime: '1700000000000' }]);
+  assertEquals([b.c.childState(child()).filled, b.c.childState(child()).open], [0.01, false]);
+});
+
+test('Gate: ten spot orders a second, the rest waiting their turn; the kill switch drops those still waiting', async () => {
+  const { c, sent } = gate();
+  c.spot.known = true;
+  const going = c.childPlace(Array.from({ length: 15 }, (_, i) => child({ id: `t-td${i}` })), null);
+  await new Promise((r) => setTimeout(r, 200));
+  assertEquals(sent.length, 10);
+  assertEquals(await c.flatten(null, DEFAULT_GUARDS), null);
+  assertStringIncludes(await going, 'kill switch');
+  assertEquals(sent.filter((m) => m.channel === 'spot.order_place').length, 10);
+  // Not pressed, the rest follow a second later.
+  assertEquals(await c.childPlace([child({ id: 't-td20' })], null), null);
+  assertEquals(sent.filter((m) => m.channel === 'spot.order_place').length, 11);
 });

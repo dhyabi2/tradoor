@@ -24,7 +24,7 @@
 import { BROKER } from '../broker';
 import { baseOf, isSpot, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
-import { emptyState, Follows, guard, isPartial, num, partialSize, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { childOf, emptyState, Follows, guard, isPartial, num, partialSize, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 import { GateSpot, GateSpotHub, spotWords } from './gate-spot';
 import { carry, hmac512hex, queryOf, sha512hex } from './rest';
 
@@ -1069,6 +1069,7 @@ export class GateConn implements Conn {
         const no = await this.cancel([o]);
         if (no && !/no such order/i.test(no)) errors.push(no);
       });
+    if (coin === null) this.spot.halt();
     // The kill switch takes the entries off first, as Training and Hyperliquid do: one resting while the positions
     // closed could fill and open one again. Each step a few at a time: one after another, many orders took seconds;
     // all at once, Gate takes a request per order, and hundreds would run into its rate limit.
@@ -1103,7 +1104,7 @@ export class GateConn implements Conn {
   // ---- an algo's own orders, by their text ----
 
   tick(coin: string): number {
-    return this.hub.byCoin.get(coin)?.tick ?? 0;
+    return (isSpot(coin) ? this.hub.spot?.byCoin.get(coin)?.tick : this.hub.byCoin.get(coin)?.tick) ?? 0;
   }
 
   childId(): string {
@@ -1111,6 +1112,7 @@ export class GateConn implements Conn {
   }
 
   async childPlace(children: Child[], what: string | null): Promise<string | null> {
+    if (children.some((c) => isSpot(c.coin))) return this.spot.childPlace(children, what);
     if (children.some((c) => !this.hub.byCoin.has(c.coin))) return 'Not traded on Gate';
     for (const c of children) this.kids.add(c.id);
     // Gate takes a hundred a second: the lot at once.
@@ -1129,6 +1131,7 @@ export class GateConn implements Conn {
   }
 
   async childMove(c: Child, what: string | null): Promise<string | null> {
+    if (isSpot(c.coin)) return this.spot.childMove(c, what);
     const m = this.hub.byCoin.get(c.coin);
     const id = this.idByText(c.id);
     if (!m) return 'Not traded on Gate';
@@ -1139,6 +1142,11 @@ export class GateConn implements Conn {
   async childCancel(children: Child[], what: string | null): Promise<string | null> {
     let first: string | null = null;
     for (const c of children) {
+      if (isSpot(c.coin)) {
+        const not = await this.spot.childCancel(c, what);
+        first ??= not;
+        continue;
+      }
       const id = this.idByText(c.id);
       const no = id ? await this.request('futures.order_cancel', { order_id: id }, what ?? '', what === null) : null;
       first ??= no;
@@ -1147,12 +1155,7 @@ export class GateConn implements Conn {
   }
 
   childState(c: Child): { open: boolean; remaining: number; filled: number; avg: number; known: boolean } {
-    const open = this.state.orders.find((o) => o.cloid === c.id);
-    const fills = this.state.fills.filter((f) => f.cloid === c.id);
-    const filled = fills.reduce((s, f) => s + f.size, 0);
-    const avg = filled > 0 ? fills.reduce((s, f) => s + f.size * f.price, 0) / filled : 0;
-    if (open) return { open: true, remaining: open.size, filled: Math.max(filled, open.origSize - open.size), avg, known: true };
-    return { open: false, remaining: 0, filled, avg, known: fills.length > 0 || this.closed.some((o) => o.cloid === c.id) };
+    return childOf(c.id, this.state.orders, this.state.fills, [...this.closed, ...this.spot.closed]);
   }
 }
 

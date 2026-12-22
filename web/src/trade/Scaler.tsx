@@ -25,7 +25,7 @@ import { cancel, guardsFor, order, trade } from './client';
 import { coins, pct, price, usd } from './format';
 import { BoxPicks } from './OrderBoxes';
 import { amountForRisk, fromPicks, fromPrice, ladder, stopFee, totalWorth, type Ladder, type LadderSpec, type Rounding } from './ladder';
-import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OpenOrder, type OrderRequest } from './protocol';
+import { baseOf, isExit, isSpot, SPOT_QUOTE, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OpenOrder, type OrderRequest } from './protocol';
 import { WheelNum } from './WheelNum';
 
 /**
@@ -111,9 +111,13 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   const [offset, setOffset] = createSignal(start.offset);
   const [last, setLast] = createSignal(start.last);
   const [stopPct, setStopPct] = createSignal(start.stopPct);
-  const [stopOn, setStopOn] = createSignal(start.stopOn);
+  // Spot takes no stop in tradoor yet, so nothing to size a risk by: a perpetual's settings wait for the next one.
+  const spot = () => isSpot(props.coin);
+  const [stopSet, setStopOn] = createSignal(start.stopOn);
+  const stopOn = () => !spot() && stopSet();
   const [amount, setAmount] = createSignal(start.amount);
-  const [byRisk, setByRisk] = createSignal(start.byRisk);
+  const [riskSet, setByRisk] = createSignal(start.byRisk);
+  const byRisk = () => !spot() && riskSet();
   const [riskPct, setRiskPct] = createSignal(start.riskPct);
   const [maxRiskPct, setMaxRiskPct] = createSignal(start.maxRiskPct);
   const [maxMarginPct, setMaxMarginPct] = createSignal(start.maxMarginPct);
@@ -130,7 +134,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     setCount(p.count), setMult(p.mult), setOffset(p.offset), setLast(p.last), setStopPct(p.stopPct), setStopOn(p.stopOn);
     setAmount(p.amount), setByRisk(p.byRisk), setRiskPct(p.riskPct), setMaxRiskPct(p.maxRiskPct), setMaxMarginPct(p.maxMarginPct);
   };
-  const settings = (name: string): Profile => ({ name, count: count(), mult: mult(), offset: offset(), last: last(), stopPct: stopPct(), stopOn: stopOn(), amount: amount(), byRisk: byRisk(), riskPct: riskPct(), maxRiskPct: maxRiskPct(), maxMarginPct: maxMarginPct() });
+  const settings = (name: string): Profile => ({ name, count: count(), mult: mult(), offset: offset(), last: last(), stopPct: stopPct(), stopOn: stopSet(), amount: amount(), byRisk: riskSet(), riskPct: riskPct(), maxRiskPct: maxRiskPct(), maxMarginPct: maxMarginPct() });
   const saveProfiles = (list: Profile[]) => (setProfiles(list), writePref(PROFILES, JSON.stringify(list)));
   const pickProfile = (name: string) => {
     const p = profiles().find((x) => x.name === name);
@@ -160,6 +164,8 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const b = props.book();
     return b && b.bid > 0 && b.ask > 0 ? (b.bid + b.ask) / 2 : 0;
   };
+  /** What is owned on spot and free to trade, of a coin. */
+  const free = (asset: string) => state()?.holdings?.find((h) => h.asset === asset)?.available ?? 0;
   const dec = () => props.info?.szDecimals ?? 4;
   const round = createMemo<Rounding>(() => {
     const px = props.info?.pxDecimals ?? 4;
@@ -268,6 +274,8 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
    *  the exchange caps it; $1000 while the account is not read yet. */
   const sizeTop = () => {
     const px = mid();
+    // Spot: the USDT free to buy with, or the coin there is to sell where that is more.
+    if (spot()) return Math.max(10, Math.floor(Math.max(free(SPOT_QUOTE), free(baseOf(props.coin)) * px)) || 1000);
     const top = (state()?.withdrawable ?? 0) * (data()?.leverage || 1);
     return Math.max(1000, Math.round(Math.min(top, data()?.maxBuy && px > 0 ? data()!.maxBuy * px : Infinity)));
   };
@@ -295,6 +303,15 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
         if (min && r.usd < min * 0.999) return { no: tlf('Order {0} is {1}, under {2}’s {3} smallest order', i + 1, usd(r.usd), VENUE_NAME[a().venue], usd(min)), over: [] };
         if (maxUsd && r.usd > maxUsd) return { no: tlf('Order {0} is {1}, over your {2} guard for one order', i + 1, usd(r.usd), usd(maxUsd)), over: [] };
       }
+    if (spot()) {
+      // Not read yet, the exchange says what is short.
+      if (!state()?.holdings) return { no: null, over: [] };
+      const buys = ls.reduce((t, l) => t + (l.buy ? l.usd : 0), 0);
+      const sells = ls.reduce((t, l) => t + (l.buy ? 0 : l.size), 0);
+      const own = free(baseOf(props.coin));
+      if (buys > free(SPOT_QUOTE)) return { no: tlf('Takes {0}, {1} free to buy with', usd(buys), usd(free(SPOT_QUOTE))), over: [] };
+      return { no: sells > own * (1 + 1e-9) ? tlf('Sells {0} {2}, {1} free to sell', coins(sells, dec()), coins(own, dec()), baseOf(props.coin)) : null, over: [] };
+    }
     if (s.margin > s.free) return { no: tlf('Takes {0} of margin at {1}×, {2} available', usd(s.margin), s.lev, usd(s.free)), over: [] };
     const over: string[] = [];
     if (withStop && maxRiskPct() > 0 && s.riskShare * 100 > maxRiskPct()) over.push(tlf('risks {0} of the account, over your {1}%', pct(s.riskShare, false), maxRiskPct()));
@@ -455,14 +472,21 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     if (!ls.length) return null;
     return { ls, s: sum(ls), c: check(ls, stopOn()) };
   };
-  const hint = createMemo(() => summary(mode() === 'chart' ? 'both' : (shown() ?? 'both')));
+  /** Shown with no button under the pointer: both sides, or on spot the one side there is enough for. */
+  const both = (): Side | 'both' => {
+    if (!spot() || !check(ladders('both'), false).no) return 'both';
+    return (['buy', 'sell'] as const).find((side) => !check(ladders(side), false).no) ?? 'both';
+  };
+  const hint = createMemo(() => summary(mode() === 'chart' ? 'both' : (shown() ?? both())));
+  /** Orders each with its stop; on spot, orders alone. */
+  const all = () => (spot() ? 'orders' : 'all');
   const off = () => props.watching || props.locked || busy();
 
   // A finger has no hover: its first tap on Buy, Sell or Both shows that side's orders, a second sends them.
   let touch = false;
   const tap = (side: Side | 'both') => {
     if (touch && shown() !== side) return setShown(side);
-    void send(ladders(side), 'all');
+    void send(ladders(side), all());
   };
 
   const [more, setMore] = createSignal(false);
@@ -540,28 +564,34 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
             <label class="om-check" data-pick="" data-tip="An order the price has already passed is refused instead of filling at once at the market">
               <input type="checkbox" data-pick="" checked={postOnly()} onChange={(e) => (setPostOnly(e.currentTarget.checked), writePref('scalerPost', JSON.stringify(e.currentTarget.checked)))} /> {tl('Post only')}
             </label>
+            <Show when={!spot()}>
             <label class="om-check" data-pick="" data-tip="Size the ladder so the stop loses this share of the account">
               <input type="checkbox" data-pick="" checked={byRisk()} onChange={(e) => (setByRisk(e.currentTarget.checked), e.currentTarget.checked && setStopOn(true))} /> {tl('Size by risk')}
             </label>
             <WheelNum label="Max risk" tip="Over this share of the account at the stop, a click asks once more; 0 for no limit" value={maxRiskPct()} set={setMaxRiskPct} step={0.5} min={0} max={100} digits={1} unit="%" />
             <WheelNum label="Max margin" tip="Over this share of the account as margin, a click asks once more; 0 for no limit" value={maxMarginPct()} set={setMaxMarginPct} step={5} min={0} max={100} digits={0} unit="%" />
+            </Show>
           </div>
         </div>
       </Show>
 
       {/* The ticket's saved orders, in this tab's own fields: its size or its risk, and its stop. */}
+      <Show when={!spot()}>
       <BoxPicks
         picked={(b) => stopOn() && stopPct() === b.sl && byRisk() === (b.by === 'risk') && (byRisk() ? riskPct() : amount()) === b.amount}
         pick={(b) => (setStopOn(true), setStopPct(b.sl), setByRisk(b.by === 'risk'), b.by === 'risk' ? setRiskPct(b.amount) : setAmount(b.amount))}
       />
-      <div class="om-sc-grid" onMouseEnter={() => mode() === 'price' && !shown() && setShown('both')}>
+      </Show>
+      <div class="om-sc-grid" onMouseEnter={() => mode() === 'price' && !shown() && setShown(both())}>
         <Show when={!byRisk()} fallback={<WheelNum label="Risk" tip="What the stop loses once every order has filled, as a share of the account" value={riskPct()} set={setRiskPct} step={0.1} min={0.05} max={20} digits={2} unit="%" slide={{ min: 0.1, max: 5 }} />}>
-          <WheelNum label="Order value" tip="All the ladder's orders together; the slider runs to the margin available times the leverage" unit="$" value={amount()} set={setAmount} step={100} min={10} max={10_000_000} digits={0} slide={{ min: 10, max: sizeTop(), marks: true }} />
+          <WheelNum label="Order value" tip={spot() ? "All the ladder's orders together; the slider runs to what you have free" : "All the ladder's orders together; the slider runs to the margin available times the leverage"} unit="$" value={amount()} set={setAmount} step={100} min={10} max={10_000_000} digits={0} slide={{ min: 10, max: sizeTop(), marks: true }} />
         </Show>
+        <Show when={!spot()}>
         <div class="om-sc-stop" classList={{ off: !stopOn() }}>
           <input type="checkbox" data-pick="" checked={stopOn()} data-tip="A stop with every order" onChange={(e) => (setStopOn(e.currentTarget.checked), e.currentTarget.checked || setByRisk(false))} />
           <WheelNum label="Stop" tip="How far past the last order the stop is" value={stopPct()} set={setStopPct} step={0.05} min={0} max={50} digits={2} unit="%" disabled={!stopOn()} slide={{ min: 0, max: 5 }} />
         </div>
+        </Show>
         <WheelNum label="Orders" tip="How many orders in a ladder" value={count()} set={setCount} step={1} min={1} max={50} digits={0} slide={{ min: 1, max: 50 }} />
         <WheelNum label="Growth" tip="Each order's size over the one before: 1.5 makes each half again bigger, 1 keeps them the same" value={mult()} set={setMult} step={0.05} min={1} max={5} digits={2} unit="×" slide={{ min: 1, max: 3 }} />
         <Show when={mode() === 'price' || oneClick()}>
@@ -580,7 +610,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
               when={!problem()}
               fallback={<div class="om-sc-block">{problem()}</div>}
             >
-              <div class="om-sc-tiles num">
+              <div class="om-sc-tiles num" classList={{ two: spot() }}>
                 <div>
                   <span>{tl('Order value')}</span>
                   <b>{usd(h().s.usd)}</b>
@@ -590,11 +620,13 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
                   <span>{tl('Avg entry')}</span>
                   <For each={h().ls.slice(0, 2)}>{(l) => <b class={l.buy ? 'bull' : 'bear'}>{price(l.avg)}</b>}</For>
                 </div>
+                <Show when={!spot()}>
                 <div classList={{ warn: h().c.over.length > 0 }} data-tip={h().c.over.join(', ') || undefined}>
                   <span>{tl('If stopped')}</span>
                   <b class="bear">{stopOn() ? `−${usd(h().s.loss)}` : '—'}</b>
                   <i>{stopOn() && h().s.value > 0 ? tlf('{0} of account', pct(h().s.riskShare, false)) : tl('no stop')}</i>
                 </div>
+                </Show>
               </div>
             </Show>
           </>
@@ -615,7 +647,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
           </div>
         }
       >
-        <button class="om-primary om-sc-place" data-pick="" disabled={off() || !placing() || !!problem()} data-tip="On the chart: two clicks set a ladder's ends, or Shift + drag lays it out; a plain drag moves the chart" onClick={() => void send(chartLadders(), 'all')}>
+        <button class="om-primary om-sc-place" data-pick="" disabled={off() || !placing() || !!problem()} data-tip="On the chart: two clicks set a ladder's ends, or Shift + drag lays it out; a plain drag moves the chart" onClick={() => void send(chartLadders(), all())}>
           <span>{placing() > 1 ? tlf('Place {0} orders', placing()) : placing() ? tl('Place 1 order') : fingers ? tl('Tap the chart twice: the two ends') : tl('Click the chart')}</span>
         </button>
       </Show>
@@ -646,7 +678,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
           <span class="om-sc-cancel-cap">
             <span>{tlf('Cancel {0} orders', props.coin)}</span>
           </span>
-          <For each={[['limits', 'Limits'], ['stops', 'Stops'], ['all', 'All']] as const}>
+          <For each={([['limits', 'Limits'], ['stops', 'Stops'], ['all', 'All']] as const).filter(([w]) => !spot() || w === 'all')}>
             {([w, label]) => (
               <button class="om-sc-x" classList={{ armed: arming() === w }} disabled={off() || !counts()[w]} data-tip={tlf('Cancel this coin’s {0}: click, then click again to confirm', tl(label.toLowerCase()))} onClick={() => askCancel(w)}>
                 <span>{arming() === w ? tlf('Cancel {0}?', counts()[w]) : tl(label)}</span>

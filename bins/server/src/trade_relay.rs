@@ -187,7 +187,7 @@ fn matches(pattern: &str, path: &str) -> bool {
     loop {
         match (p.next(), q.next()) {
             (None, None) => return true,
-            (Some("{}"), Some(seg)) if !seg.is_empty() && seg.len() <= 64 && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => {}
+            (Some("{}"), Some(seg)) if !seg.is_empty() && seg.len() <= 64 && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') => {}
             (Some(a), Some(b)) if a == b && a != "{}" => {}
             _ => return false,
         }
@@ -387,7 +387,7 @@ mod tests {
             assert!(refuse(g, &signed(g, "POST", p)).is_some(), "{p}");
         }
         // Spot: its orders and what it holds, nothing of its loans, small-balance swaps or price orders.
-        for (m, p) in [("GET", "/api/v4/spot/accounts"), ("POST", "/api/v4/spot/orders"), ("PATCH", "/api/v4/spot/orders/30784435"), ("DELETE", "/api/v4/spot/orders/30784435")] {
+        for (m, p) in [("GET", "/api/v4/spot/accounts"), ("POST", "/api/v4/spot/orders"), ("PATCH", "/api/v4/spot/orders/30784435"), ("DELETE", "/api/v4/spot/orders/30784435"), ("DELETE", "/api/v4/spot/orders/t-td1a2b")] {
             assert_eq!(refuse(g, &signed(g, m, p)), None, "{m} {p}");
         }
         for (m, p) in [("POST", "/api/v4/spot/cross_liquidate_orders"), ("DELETE", "/api/v4/spot/orders"), ("PATCH", "/api/v4/spot/accounts"), ("POST", "/api/v4/spot/price_orders"), ("PATCH", "/api/v4/futures/usdt/orders/1")] {

@@ -4,7 +4,7 @@
  * there are), an account's connection on it, and the guards every order is
  * held to before it is signed.
  */
-import type { AccountRef, AccountState, Books, FromWorker, FundingPay, Guards, Link, MarketInfo, OpenOrder, OrderRequest, PastOrder } from '../protocol';
+import type { AccountRef, AccountState, Books, Fill, FromWorker, FundingPay, Guards, Link, MarketInfo, OpenOrder, OrderRequest, PastOrder } from '../protocol';
 
 /** What the worker gives a venue. */
 export interface Env {
@@ -131,15 +131,31 @@ export function guard(m: MarketInfo, book: Books[string] | undefined, buy: boole
   return null;
 }
 
+export const SPOT_REDUCE = 'Reduce only is for perpetuals: a spot sell only ever sells what you own';
+
 /** Why a spot market takes no such order, or null: it trades at the market and at a limit, with nothing to reduce. */
 export function spotRefusal(req: OrderRequest): string | null {
   if (req.kind !== 'market' && req.kind !== 'limit') return 'A spot market takes market and limit orders in tradoor for now, no stops';
   if (req.tp || req.sl) return 'A spot order takes no TP / SL in tradoor yet';
-  return req.reduceOnly ? 'Reduce only is for perpetuals: a spot sell only ever sells what you own' : null;
+  return req.reduceOnly ? SPOT_REDUCE : null;
 }
 
 /** The kill switch pressed before an account's spot orders were read: what it could not cancel is said, never taken for done. */
 export const SPOT_UNREAD = 'Its spot orders are not read yet, none of them was cancelled. Try again in a moment';
+
+/**
+ * An algo's order as its fills and, once it is over, the order itself say: an exchange may tell of its end before
+ * its last fills, and read by those alone it had filled nothing, so a chase would buy the same again.
+ */
+export function childOf(id: string, orders: OpenOrder[], fills: Fill[], closed: PastOrder[]): { open: boolean; remaining: number; filled: number; avg: number; known: boolean } {
+  const open = orders.find((o) => o.cloid === id);
+  const mine = fills.filter((f) => f.cloid === id);
+  const told = mine.reduce((s, f) => s + f.size, 0);
+  const avg = told > 0 ? mine.reduce((s, f) => s + f.size * f.price, 0) / told : 0;
+  if (open) return { open: true, remaining: open.size, filled: Math.max(told, open.origSize - open.size), avg, known: true };
+  const over = closed.find((o) => o.cloid === id);
+  return { open: false, remaining: 0, filled: over ? Math.max(told, over.origSize - over.size) : told, avg, known: told > 0 || !!over };
+}
 
 /** The worst price a market order may fill at: the slippage guard past the best, 5% at most. */
 export const marketBound = (req: OrderRequest, best: number): number => best * (1 + (req.buy ? 1 : -1) * Math.min(0.05, Math.max(0.001, req.guards.slippage)));

@@ -7,18 +7,19 @@
  * there within 100 ms, never both — and keeps the open orders, the fills and
  * what the account owns.
  *
- * It takes market and limit orders. A market order goes as a limit that fills
+ * It takes market and limit orders, and the algos' own. A market order goes as a limit that fills
  * at once or not at all, no further from the best price than the slippage
  * guard: Gate's own market buy takes its size in USDT, and this way both
  * sides take coins.
  */
 import { BROKER } from '../broker';
 import { baseOf, spotPair, type Books, type Fill, type Holding, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder } from '../protocol';
-import { guard, marketBound, num, spotRefusal, throttle, TF_MS, type Candle } from './common';
+import { guard, marketBound, num, SPOT_REDUCE, spotRefusal, throttle, TF_MS, type Candle, type Child } from './common';
 import { hmac512hex } from './rest';
 
 const WS: Record<Network, string> = { mainnet: 'wss://api.gateio.ws/ws/v4/', testnet: 'wss://ws-testnet.gate.com/v4/ws/spot' };
 const SOCKET_WAIT_MS = 100;
+const HALTED = 'Not sent: the kill switch was pressed while it waited its turn';
 
 export interface SpotMarket extends MarketInfo {
   pair: string;
@@ -230,6 +231,11 @@ export class GateSpot {
   private up = false;
   private waiting = new Map<string, (m: any) => void>();
   private atMarket = new Set<string>();
+  /** The texts of algos' orders. */
+  private kids = new Set<string>();
+  /** When the latest orders and moves went, or are to go. */
+  private slots: number[] = [];
+  private halts = 0;
   /** As `gate.ts`: a list made before a push came may land after it, and must not undo it. Each push is numbered. */
   private pushes = 0;
   private pushed = new Map<string, number>();
@@ -412,7 +418,7 @@ export class GateSpot {
       this.open.delete(id);
       this.closed = [r, ...this.closed.filter((c) => c.oid !== r.oid)].slice(0, 100);
       const why = WHY[String(o.finish_as)];
-      if (!listed && why && num(o.left) > 0) this.env.note(`${r.buy ? 'Buy' : 'Sell'} ${r.origSize} ${r.coin}${r.price ? ` @ ${r.price}` : ''}`)('refused', `Gate cancelled it: ${why}`, true);
+      if (!listed && why && num(o.left) > 0 && !this.kids.has(r.cloid ?? '')) this.env.note(`${r.buy ? 'Buy' : 'Sell'} ${r.origSize} ${r.coin}${r.price ? ` @ ${r.price}` : ''}`)('refused', `Gate cancelled it: ${why}`, true);
     }
     this.env.changed();
   }
@@ -435,10 +441,32 @@ export class GateSpot {
   private qty = (m: SpotMarket, size: number) => (Math.floor(size / m.step + 1e-9) * m.step).toFixed(m.szDecimals);
   private px = (m: SpotMarket, price: number) => (Math.round(price / m.tick) * m.tick).toFixed(m.pxDecimals);
 
+  /**
+   * Gate takes ten orders and moves a second on spot, cancels apart: past that, each waits its turn. False when the
+   * kill switch was pressed meanwhile, or a ladder still waiting would go in after it.
+   */
+  private async turn(): Promise<boolean> {
+    const [asked, t] = [this.halts, Date.now()];
+    const at = Math.max(t, (this.slots.at(-10) ?? 0) + 1050);
+    this.slots = [...this.slots.slice(-9), at];
+    if (at > t) await new Promise((r) => setTimeout(r, at - t));
+    return asked === this.halts;
+  }
+
+  /** The orders waiting their turn are not sent. */
+  halt() {
+    this.halts++;
+    this.slots = this.slots.filter((at) => at <= Date.now());
+  }
+
   /** One request: over the socket when it is logged in or is within 100 ms, else over REST. */
-  private async request(channel: string, param: Record<string, unknown>, what: string): Promise<string | null> {
-    const note = this.env.note(what);
+  private async request(channel: string, param: Record<string, unknown>, what: string, quiet = false): Promise<string | null> {
+    const note = quiet ? () => {} : this.env.note(what);
     note('sent', '');
+    if (channel !== 'spot.order_cancel' && !(await this.turn())) {
+      note('refused', HALTED);
+      return HALTED;
+    }
     for (let waited = 0; !this.up && this.ws && waited < SOCKET_WAIT_MS; waited += 20) await new Promise((r) => setTimeout(r, 20));
     const error = this.up && this.ws?.readyState === WebSocket.OPEN ? await this.overSocket(channel, param) : await this.overRest(channel, param);
     note(error ? 'refused' : 'ok', error ?? 'accepted');
@@ -500,6 +528,40 @@ export class GateSpot {
   async move(o: OpenOrder, id: string, price: number): Promise<string | null> {
     const m = this.env.hub()?.byCoin.get(o.coin);
     return m ? this.request('spot.order_amend', { order_id: id.slice(1), currency_pair: m.pair, price: this.px(m, price) }, `Move ${o.coin} ${o.buy ? 'buy' : 'sell'} to ${price}`) : `${o.coin} is not traded on Gate`;
+  }
+
+  // ---- an algo's own orders, by their text ----
+
+  async childPlace(children: Child[], what: string | null): Promise<string | null> {
+    const hub = this.env.hub();
+    if (children.some((c) => !hub?.byCoin.has(c.coin))) return 'Not traded on Gate';
+    if (children.some((c) => c.reduceOnly)) return SPOT_REDUCE;
+    const results = await Promise.all(
+      children.map((c) => {
+        const m = hub!.byCoin.get(c.coin)!;
+        this.kids.add(c.id);
+        if (c.tif === 'Ioc') this.atMarket.add(c.id);
+        return this.request('spot.order_place', { text: c.id, currency_pair: m.pair, type: 'limit', side: c.buy ? 'buy' : 'sell', amount: this.qty(m, c.size), price: this.px(m, c.price), time_in_force: TIF_IN[c.tif] ?? 'gtc' }, what ?? '', what === null);
+      }),
+    );
+    return results.find((r) => r !== null) ?? null;
+  }
+
+  /** Gate's id of an order, or its text: one just placed may not have been pushed yet, and Gate takes either while it is open. */
+  private idByText(text: string): string {
+    for (const [id, o] of this.open) if (o.cloid === text) return id.slice(1);
+    return text;
+  }
+
+  /** The price alone: the order keeps its size, what has filled with it. */
+  async childMove(c: Child, what: string | null): Promise<string | null> {
+    const m = this.env.hub()?.byCoin.get(c.coin);
+    return m ? this.request('spot.order_amend', { order_id: this.idByText(c.id), currency_pair: m.pair, price: this.px(m, c.price) }, what ?? '', what === null) : 'Not traded on Gate';
+  }
+
+  async childCancel(c: Child, what: string | null): Promise<string | null> {
+    const pair = this.env.hub()?.byCoin.get(c.coin)?.pair;
+    return pair ? this.request('spot.order_cancel', { order_id: this.idByText(c.id), currency_pair: pair }, what ?? '', what === null) : 'Not traded on Gate';
   }
 
   async history(): Promise<PastOrder[]> {

@@ -507,7 +507,6 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       }
     }
     case 'algo':
-      if (isSpot(m.spec.coin)) return { error: 'Algorithms trade perpetuals only for now: a spot market takes market and limit orders' };
       await runner.prime(m.spec);
       return { error: runner.start(m.spec, m.guards) };
     case 'algoStop':

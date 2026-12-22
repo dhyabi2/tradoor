@@ -8,7 +8,7 @@ import { setDraft } from './chart-live';
 import { toast } from '../lib/toasts';
 import { runAlgo, stopAlgo, trade } from './client';
 import { coins, price } from './format';
-import type { AlgoSpec, AlgoState, BoundsAction } from './protocol';
+import { isSpot, type AlgoSpec, type AlgoState, type BoundsAction } from './protocol';
 import { tl, tlf } from '../lib/i18n';
 import { Slider } from './Slider';
 
@@ -90,7 +90,9 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
   const [boundsOn, setBoundsOn] = createSignal(false);
   const [low, setLow] = createSignal('');
   const [high, setHigh] = createSignal('');
-  const [boundsAction, setBoundsAction] = createSignal<BoundsAction>('pause');
+  const [boundsSet, setBoundsAction] = createSignal<BoundsAction>('pause');
+  /** A coin owned on spot is no position to close: a TWAP left on that by a perpetual stops instead. */
+  const boundsAction = () => (isSpot(props.coin) && boundsSet() === 'close' ? 'abort' : boundsSet());
   // Scale
   const [from, setFrom] = createSignal('');
   const [to, setTo] = createSignal('');
@@ -246,7 +248,9 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
               <option value="pause">{tl('Pause until it is back')}</option>
               <option value="abort">{tl('Stop the TWAP')}</option>
               <option value="finish">{tl('Do the rest at once')}</option>
-              <option value="close">{tl('Stop and close the position')}</option>
+              <Show when={!isSpot(props.coin)}>
+                <option value="close">{tl('Stop and close the position')}</option>
+              </Show>
             </select>
           </label>
         </Show>

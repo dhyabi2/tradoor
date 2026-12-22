@@ -599,6 +599,7 @@ a.om-wallet { text-decoration: none; }
 .om-sc-side.buy { --side: var(--bull); }
 .om-sc-side.sell { --side: var(--bear); }
 .om-sc-tiles { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border); }
+.om-sc-tiles.two { grid-template-columns: repeat(2, 1fr); }
 .om-sc-tiles > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 6px 8px; }
 .om-sc-tiles > div + div { border-left: 1px solid var(--border); }
 .om-sc-tiles span { font-size: .59375rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }

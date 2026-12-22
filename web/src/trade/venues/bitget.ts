@@ -26,7 +26,7 @@ import { BROKER } from '../broker';
 import { baseOf, isSpot, spotPair, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
 import { carry, hmac256b64, queryOf } from './rest';
-import { emptyState, Follows, guard, isPartial, marketBound, num, partialSize, SPOT_UNREAD, spotRefusal, throttle, TF_MS, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { childOf, emptyState, Follows, guard, isPartial, marketBound, num, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, TF_MS, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
 export const BITGET: Record<Network, { ws: string; app: string }> = {
   mainnet: { ws: 'wss://ws.bitget.com/v3/ws', app: 'https://www.bitget.com' },
@@ -1316,42 +1316,49 @@ export class BitgetConn implements Conn {
 
   private childOrder(c: Child): Record<string, string> {
     const m = this.hub.byCoin.get(c.coin)!;
+    // Spot has no side of a position and nothing to reduce; a slice at the market is brought inside Bitget's own band, as a market order is.
+    if (isSpot(c.coin)) return { symbol: m.symbol, side: c.buy ? 'buy' : 'sell', qty: this.qty(m, c.size), orderType: 'limit', price: this.px(m, c.price), timeInForce: TIF_IN[c.tif] ?? 'gtc', clientOid: c.id, ...(c.tif === 'Ioc' ? { pxAmendType: 'yes' } : {}) };
     return { symbol: m.symbol, qty: this.qty(m, c.size), orderType: 'limit', price: this.px(m, c.price), timeInForce: TIF_IN[c.tif] ?? 'gtc', clientOid: c.id, ...this.sideOf(c.buy, c.reduceOnly) };
   }
 
   async childPlace(children: Child[], what: string | null): Promise<string | null> {
     if (children.some((c) => !this.hub.byCoin.has(c.coin))) return 'Not traded on Bitget';
-    for (const c of children) this.kids.add(c.id);
+    const coin = children[0]?.coin ?? '';
+    const spot = isSpot(coin);
+    // One coin's to a call: the request says whose market it is for, and spot's symbols are the perpetuals' too.
+    if (children.some((c) => c.coin !== coin && isSpot(c.coin) !== spot)) return 'Spot and perpetual orders go apart';
+    if (spot && children.some((c) => c.reduceOnly)) return SPOT_REDUCE;
+    for (const c of children) {
+      this.kids.add(c.id);
+      if (spot && c.tif === 'Ioc') this.atMarket.add(c.id);
+    }
     const orders = children.map((c) => this.childOrder(c));
     // A batch takes no reduce-only (nor, so, a hedge-mode close): those go one by one.
-    if (orders.length === 1 || orders.some((o) => o.reduceOnly || (this.hedge && o.posSide !== (o.side === 'buy' ? 'long' : 'short')))) {
+    if (orders.length === 1 || orders.some((o) => o.reduceOnly || (!spot && this.hedge && o.posSide !== (o.side === 'buy' ? 'long' : 'short')))) {
       let first: string | null = null;
-      for (const o of orders) first ??= await this.run(what ?? '', 'place-order', [o], true, what === null);
+      for (const o of orders) first ??= await this.run(what ?? '', 'place-order', [o], true, what === null, coin);
       return first;
     }
     let first: string | null = null;
-    for (let i = 0; i < orders.length; i += 20) first ??= await this.run(what ?? '', 'batch-place', orders.slice(i, i + 20), true, what === null);
+    for (let i = 0; i < orders.length; i += 20) first ??= await this.run(what ?? '', 'batch-place', orders.slice(i, i + 20), true, what === null, coin);
     return first;
   }
 
   async childMove(c: Child, what: string | null): Promise<string | null> {
     const m = this.hub.byCoin.get(c.coin);
     if (!m) return 'Not traded on Bitget';
-    return this.run(what ?? '', 'modify-order', [{ clientOid: c.id, symbol: m.symbol, price: this.px(m, c.price), qty: this.qty(m, c.size), autoCancel: 'no' }], false, what === null);
+    // On spot the price alone, as a drag moves it: the order keeps its size, what has filled with it.
+    const qty = isSpot(c.coin) ? {} : { qty: this.qty(m, c.size) };
+    return this.run(what ?? '', 'modify-order', [{ clientOid: c.id, symbol: m.symbol, price: this.px(m, c.price), ...qty, autoCancel: 'no' }], false, what === null, c.coin);
   }
 
   async childCancel(children: Child[], what: string | null): Promise<string | null> {
     if (!children.length) return null;
-    return this.cancelIds(children.map((c) => ({ clientOid: c.id })), what ?? '', what === null);
+    return this.cancelIds(children.map((c) => ({ clientOid: c.id })), what ?? '', what === null, children[0]!.coin);
   }
 
   childState(c: Child): { open: boolean; remaining: number; filled: number; avg: number; known: boolean } {
-    const open = this.state.orders.find((o) => o.cloid === c.id);
-    const fills = this.state.fills.filter((f) => f.cloid === c.id);
-    const filled = fills.reduce((s, f) => s + f.size, 0);
-    const avg = filled > 0 ? fills.reduce((s, f) => s + f.size * f.price, 0) / filled : 0;
-    if (open) return { open: true, remaining: open.size, filled: Math.max(filled, open.origSize - open.size), avg, known: true };
-    return { open: false, remaining: 0, filled, avg, known: fills.length > 0 || this.closed.some((o) => o.cloid === c.id) };
+    return childOf(c.id, this.state.orders, this.state.fills, this.closed);
   }
 }
 

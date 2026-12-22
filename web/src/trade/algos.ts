@@ -16,12 +16,15 @@
  *   sizes likewise.
  * - Swarm: one size as many market slices, sent together.
  *
+ * On spot they trade what is owned: a buy the free USDT, a sell the free coin,
+ * checked before anything is sent; there is no position to reduce or close.
+ *
  * Each is held to the guards as one order: its whole size at most the limit.
  * They run while tradoor is open; a reload ends them, and their resting
  * orders stay on the exchange.
  */
-import type { AlgoSpec, AlgoState, Books, Condition, FromWorker, Guards, MarketInfo } from './protocol';
-import { guard, TF_MS, throttle, type Candle, type Child, type Conn } from './venues/common';
+import { baseOf, isSpot, SPOT_QUOTE, type AlgoSpec, type AlgoState, type Books, type Condition, type FromWorker, type Guards, type MarketInfo } from './protocol';
+import { guard, SPOT_REDUCE, TF_MS, throttle, type Candle, type Child, type Conn } from './venues/common';
 
 /** A size summed from fills, in words: 0.018, not 0.018000000000000002. */
 const amt = (n: number): string => String(+n.toFixed(8));
@@ -54,6 +57,16 @@ export interface Place {
   best?(account: string, coin: string): Promise<{ bid: number; ask: number }>;
 }
 
+/** Why a spot account cannot pay for this: too little USDT free to buy with, or coin to sell. Not read yet, the exchange says. */
+function spotShort(c: Conn, coin: string, buy: boolean, size: number, worth: number): string | null {
+  const held = c.state.holdings;
+  if (!held) return null;
+  const asset = buy ? SPOT_QUOTE : baseOf(coin);
+  const free = held.find((h) => h.asset === asset)?.available ?? 0;
+  const need = buy ? worth : size;
+  return need > free * (1 + 1e-9) ? `Takes ${amt(buy ? Math.ceil(need * 100) / 100 : need)} ${asset}${buy ? ', its slippage counted' : ''}: ${amt(buy ? Math.floor(free * 100) / 100 : free)} is free on spot` : null;
+}
+
 const MIN_MOVE_MS = 400;
 /** How long an order just placed counts as resting while the exchange has not shown it. */
 const PENDING_MS = 5_000;
@@ -67,7 +80,7 @@ export const unanswered = (no: string): boolean =>
   // Each venue's words for it: Bitget and Gate "did not answer in 10 s", Hyperliquid's socket "No answer … in 10 s"
   // and "The connection closed", a gateway's 5xx ("Hyperliquid answered 502"), the browser's own failed fetch
   // (Chrome "Failed to fetch", Safari "Load failed", Firefox "NetworkError").
-  /could not be reached|did not answer|no answer|connection closed|answered 5\d\d|timed? ?out|failed to fetch|load failed|network/i.test(no);
+  /could not be reached|did not answer|no answer|connection closed|line to \w+ closed: check|answered 5\d\d|timed? ?out|failed to fetch|load failed|network/i.test(no);
 
 abstract class Algo {
   state: AlgoState;
@@ -281,6 +294,8 @@ class Chase extends Algo {
         this.retry = Date.now() + 300;
         return;
       }
+      // Stopped while it was on its way: what stopping cancelled did not have it yet.
+      if (!this.live) return void (await c.childCancel([child], null));
       this.children.push(child);
       this.lastMove = Date.now();
       this.state.detail = `Resting at ${price}`;
@@ -314,7 +329,8 @@ class Chase extends Algo {
       if (bs && !this.small(left, bs.far)) {
         const px = this.onGrid(s.buy ? bs.far * (1 + this.guards.slippage) : bs.far * (1 - this.guards.slippage));
         const child: Child = { id: c.childId(), coin: s.coin, buy: s.buy, size: left, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly };
-        await c.childPlace([child], null);
+        const no = await c.childPlace([child], null);
+        if (no && !unanswered(no)) return this.finish('failed', `${why}, and the rest was refused at the market: ${no}`);
         this.children.push(child);
         this.account();
         return this.finish('done', `${why}: the rest at the market`);
@@ -468,15 +484,22 @@ class OneShot extends Algo {
     if (!bs) return void (this.state.detail = 'Waiting for a price');
     const list = this.make(c, bs);
     if (typeof list === 'string') return this.finish('failed', list);
-    for (let i = 0; i < list.length; i += 40) {
-      const no = await c.childPlace(list.slice(i, i + 40), null);
+    const spot = isSpot(s.coin);
+    const short = spot ? spotShort(c, s.coin, s.buy, s.size, list.reduce((t, o) => t + o.size * o.price, 0)) : null;
+    if (short) return this.finish('failed', short);
+    // Gate takes ten a second on spot: a stop pressed meanwhile is heard between tens.
+    const at = spot ? 10 : 40;
+    for (let i = 0; i < list.length; i += at) {
+      if (!this.live) return void (await c.childCancel(list.slice(0, i), null));
+      const no = await c.childPlace(list.slice(i, i + at), null);
       if (no) {
         // All or none: a scale cut short by a refusal (the venue's most open orders, margin) took back what it
         // placed, where it had left 49 of 60 orders resting under a "failed" (2026-12-20).
-        if (s.kind === 'scale') await c.childCancel(list.slice(0, i + 40), null);
+        if (s.kind === 'scale') await c.childCancel(list.slice(0, i + at), null);
         return this.finish('failed', s.kind === 'scale' ? `${no}: none of its orders were left` : no);
       }
     }
+    if (!this.live) return void (await c.childCancel(list, null));
     this.children.push(...list);
     this.state.lotsDone = this.state.lotsTotal = list.length;
     if (s.kind === 'scale') return this.finish('done', `${list.length} orders placed from ${list[0]!.price} to ${list[list.length - 1]!.price}`);
@@ -638,6 +661,8 @@ class When extends Algo {
 
 export class Runner {
   private algos = new Map<string, Algo>();
+  /** Those whose coin's book is followed for them: the ticket may move on to another coin, and its last prices would stand still. */
+  private following = new Set<Algo>();
   private timer = 0;
   private say = throttle(150, () => this.out({ t: 'algos', algos: [...this.algos.values()].map((a) => a.state) }));
 
@@ -669,6 +694,10 @@ export class Runner {
     if (!m || !conn) return `${spec.coin} is not traded on this account's exchange`;
     if (conn.ref.mode !== 'trade') return 'Watching only: this account has no key';
     const b = this.place.books(spec.account)[spec.coin];
+    const spot = isSpot(spec.coin);
+    if (spot && spec.reduceOnly) return SPOT_REDUCE;
+    if (spot && spec.kind === 'when') return 'Orders held on a condition trade perpetuals only for now';
+    if (spot && spec.kind === 'twap' && spec.bounds?.action === 'close') return 'A coin owned on spot is no position to close: pause, abort or finish outside the bounds';
     if (spec.kind === 'when') {
       if (!spec.conditions.length || spec.conditions.length > 5) return 'One to five conditions';
       // Its order or algorithm is held to the guards when it fires: the price may well be another by then.
@@ -684,9 +713,14 @@ export class Runner {
     // The guards, for the whole of it as one order; the price band only for what is placed near the book.
     const no = guard(m, spec.kind === 'scale' ? undefined : b, spec.buy, spec.size, ref, { ...g, band: spec.kind === 'chase' ? g.band : 0 }, spec.reduceOnly || spec.kind === 'scale');
     if (no) return no;
+    // A chase rests at its price; a TWAP's last slice needs room for its slippage. A scale's and a swarm's are counted order by order.
+    const short = spot && (spec.kind === 'chase' || spec.kind === 'twap') ? spotShort(conn, spec.coin, spec.buy, spec.size, spec.kind === 'chase' ? spec.size * (b?.bid || ref) : spec.size * ref * (1 + g.slippage / spec.lots)) : null;
+    if (short) return short;
     const id = crypto.randomUUID();
     const algo = spec.kind === 'chase' ? new Chase(id, spec, this.place, g, this.say) : spec.kind === 'twap' ? new Twap(id, spec, this.place, g, this.say) : new OneShot(id, spec, this.place, g, this.say);
     this.algos.set(id, algo);
+    this.following.add(algo);
+    this.place.want(spec.account, id, [spec.coin]);
     this.run();
     this.say();
     return null;
@@ -707,6 +741,7 @@ export class Runner {
     if (this.timer) return;
     this.timer = setInterval(() => {
       const live = [...this.algos.values()].filter((a) => a.live);
+      for (const a of this.following) if (!a.live) this.following.delete(a), this.place.want(a.spec.account, a.id, []);
       if (!live.length) {
         clearInterval(this.timer);
         this.timer = 0;

@@ -367,3 +367,58 @@ Deno.test('a TWAP told to close at its bounds closes the side it trades alone wh
     assertEquals([asked, last()?.status], [[side], status]);
   }
 });
+
+// ---- on spot ----
+
+const SPOT = { account: 'a', coin: 'BTC/USDT', reduceOnly: false };
+/** A pretend spot account: BTC/USDT at 100 / 100.5, so much USDT and BTC free. */
+function spotFake(usdt: number, btc: number) {
+  const f = new Fake();
+  f.books['BTC/USDT'] = { ...f.books.BTC! };
+  (f.conn as unknown as { state: unknown }).state = { positions: [], holdings: [{ asset: 'USDT', coin: null, amount: usdt, available: usdt, value: usdt }, { asset: 'BTC', coin: 'BTC/USDT', amount: btc, available: btc, value: btc * 100 }] };
+  return f;
+}
+
+Deno.test('on spot a chase, a TWAP, a swarm and a scale trade what is free, and are refused past it', async () => {
+  const chase = { ...SPOT, kind: 'chase' as const, aggressive: false, offset: 0, stalk: null, chaseTo: 0, minutes: 0, onEnd: 'cancel' as const };
+  const twap = { ...SPOT, kind: 'twap' as const, minutes: 0.01, lots: 2, jitter: 0, irregular: 0, bounds: null, slice: 'market' as const, timeout: 0.5, onTimeout: 'market' as const };
+  assertEquals(run(spotFake(100, 0), { ...chase, buy: true, size: 1 }).no, null);
+  assert(run(spotFake(99, 0), { ...chase, buy: true, size: 1 }).no!.includes('99 is free on spot'));
+  assert(run(spotFake(9999, 0.5), { ...chase, buy: false, size: 1 }).no!.startsWith('Takes 1 BTC'));
+  assert(run(spotFake(100.6, 0), { ...twap, buy: true, size: 1 }).no!.includes('slippage'));
+  assertEquals(run(spotFake(0, 1), { ...twap, buy: false, size: 1 }).no, null);
+  // A swarm's slices are all on the book's account at once, each at its worst price; a scale's at their own.
+  for (const [usdt, ok] of [[101, false], [102, true]] as const) {
+    const f = spotFake(usdt, 0);
+    const { last } = run(f, { ...SPOT, kind: 'swarm', buy: true, size: 1, lots: 4, irregular: 0 });
+    await wait(700);
+    assertEquals([last()!.status, f.log.length], ok ? ['done', 4] : ['failed', 0]);
+  }
+  const f = spotFake(96, 0);
+  const { last } = run(f, { ...SPOT, kind: 'scale', buy: true, size: 1, from: 99, to: 91, count: 4, priceSkew: 0, sizeSkew: 0, postOnly: true });
+  await wait(500);
+  assertEquals([last()!.status, f.open.size], ['done', 4]);
+});
+
+Deno.test('on spot nothing is reduced or closed, and nothing waits on a condition', () => {
+  const swarm = { ...SPOT, kind: 'swarm' as const, buy: false, size: 1, lots: 2, irregular: 0 };
+  assert(run(spotFake(0, 5), { ...swarm, reduceOnly: true }).no!.includes('Reduce only'));
+  const bounds = { low: 90, high: 110, action: 'close' as const };
+  assert(run(spotFake(0, 5), { ...SPOT, kind: 'twap', buy: false, size: 1, minutes: 1, lots: 2, jitter: 0, irregular: 0, bounds, slice: 'market', timeout: 0.5, onTimeout: 'market' }).no!.includes('no position to close'));
+  assert(run(spotFake(0, 5), { ...swarm, kind: 'when', conditions: [{ kind: 'price', coin: 'BTC', above: true, value: 1 }], join: 'and', then: { kind: 'algo', spec: swarm } } as AlgoSpec).no!.includes('perpetuals only'));
+});
+
+Deno.test('a scale stopped while its orders go out leaves none of them, and an algo has its book followed until it ends', async () => {
+  const f = spotFake(100_000, 0);
+  const wants: string[][] = [];
+  f.place.want = (_a, _o, coins) => void wants.push(coins);
+  const place = f.conn.childPlace;
+  f.conn.childPlace = async (cs, w) => (await wait(150), place(cs, w));
+  const { runner, last } = run(f, { ...SPOT, kind: 'scale', buy: true, size: 40, from: 99, to: 80, count: 40, priceSkew: 0, sizeSkew: 0, postOnly: true });
+  await wait(420);
+  await runner.stop(last()!.id);
+  await wait(500);
+  assertEquals([last()!.status, f.open.size], ['stopped', 0]);
+  assert(f.log.filter((l) => l.startsWith('place')).length < 40);
+  assertEquals([wants[0], wants.at(-1)], [['BTC/USDT'], []]);
+});

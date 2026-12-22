@@ -309,16 +309,14 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   const algoKey = `tradeKind:${props.panel.id}`;
   const stored = readJson(algoKey);
   // The Scale tab is the Scaler; the scale algorithm stays for commands. A ticket left on it opens the Scaler.
-  // On spot the ticket is Market and Limit alone: what a perpetual's was left on waits for the next perpetual.
-  const [algoKind, setAlgo] = createSignal<AlgoKind | null>((ALGO_KINDS.find((k) => k.id === stored && k.id !== 'scale')?.id as AlgoKind) ?? null);
-  const algo = () => (spot() ? null : algoKind());
+  // On spot there is no stop and no basket: a ticket left on one waits for the next perpetual.
+  const [algo, setAlgo] = createSignal<AlgoKind | null>((ALGO_KINDS.find((k) => k.id === stored && k.id !== 'scale')?.id as AlgoKind) ?? null);
   const [plain, setPlain] = createSignal<PlainKind>(PLAIN.includes(stored as PlainKind) ? (stored as PlainKind) : 'limit');
   const kind = (): PlainKind => (spot() && plain() === 'stop' ? 'limit' : plain());
   const [basketOn, setBasket] = createSignal(stored === 'basket');
   const basket = () => !spot() && basketOn();
   const [guide, setGuide] = createSignal<GuideKind | null>(null);
-  const [scalerOn, setScaler] = createSignal(stored === 'scaler' || stored === 'scale');
-  const scaler = () => !spot() && scalerOn();
+  const [scaler, setScaler] = createSignal(stored === 'scaler' || stored === 'scale');
   const [hedge, setHedge] = createSignal(false);
   const setKind = (k: PlainKind) => (setAlgo(null), setBasket(false), setScaler(false), setPlain(k), writePref(algoKey, JSON.stringify(k)));
   const pickAlgo = (k: AlgoKind) => (setAlgo(k), setBasket(false), setScaler(false), writePref(algoKey, JSON.stringify(k)));
@@ -368,6 +366,8 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
 
   /** The price the size is worked out at: the limit's, the stop's, or the middle of the book. */
   const refPrice = () => {
+    // An algorithm works from the book: a price left in the Limit tab is not its own.
+    if (algo()) return mid();
     if (kind() === 'limit' && Number(limitPx()) > 0) return Number(limitPx());
     if (kind() === 'stop' && Number(trigger()) > 0) return stopLimit() && Number(limitPx()) > 0 ? Number(limitPx()) : Number(trigger());
     return mid();
@@ -397,8 +397,8 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   /** The most an order could be worth: the margin available times the leverage, or less where the exchange caps it. */
   const topWorth = () => {
     const px = refPrice();
-    // Spot: the USDT free, less what a market order holds back for the slippage it may take; with none, the coin free to sell.
-    if (spot()) return free('USDT') > 0 ? free('USDT') / (kind() === 'market' ? 1 + Math.min(0.05, Math.max(0.001, trade.guards().slippage)) : 1) : free(baseOf(coin()!)) * px;
+    // Spot: the USDT free, less what a market order or an algorithm holds back for the slippage it may take; with none, the coin free to sell.
+    if (spot()) return free('USDT') > 0 ? free('USDT') / (kind() === 'market' || algo() ? (1 + Math.min(0.05, Math.max(0.001, trade.guards().slippage))) * Math.max(1, (book()?.ask ?? 0) / px || 1) : 1) : free(baseOf(coin()!)) * px;
     return px > 0 ? Math.min((state()?.withdrawable ?? 0) * (data()?.leverage || 1), data()?.maxBuy ? data()!.maxBuy * px : Infinity) : 0;
   };
   /** What is owned on spot and free to trade, of a coin. */
@@ -685,7 +685,6 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               </button>
             )}
           </For>
-          <Show when={!spot()}>
           <For each={ALGO_KINDS}>
             {(k) =>
               k.id === 'scale' ? (
@@ -701,6 +700,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               )
             }
           </For>
+          <Show when={!spot()}>
           <button role="tab" aria-selected={basket()} classList={{ on: basket(), algo: true }} data-tip="Several coins at once, long and short, each with its share of one size" onClick={pickBasket}>
             {tl('Basket')}
             <GuideCorner kind="basket" open={setGuide} />

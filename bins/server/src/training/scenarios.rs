@@ -170,6 +170,16 @@ impl Desk {
         }
     }
 
+    /// A funding time passed, for this desk's accounts alone: the tests run side by side on one database, and
+    /// another's wallet moved by it would fail that test by chance.
+    async fn settle(&self, symbol: &str, rate: f64, mark: f64) {
+        let mut client = self.pool.get().await.unwrap();
+        let at = now_ms();
+        for owner in held_over(&client, symbol, at).await.unwrap().iter().filter(|o| self.owners.contains(o)) {
+            fund(&mut client, &self.live, owner, symbol, rate, mark, at).await.unwrap();
+        }
+    }
+
     /// Every account's books, as they must stand at any moment.
     async fn audit(&self, when: &str) {
         let client = self.pool.get().await.unwrap();
@@ -312,7 +322,7 @@ async fn a_random_day_of_trading_leaves_every_account_balanced() {
                     }
                 }
                 _ => {
-                    settle(&desk.pool, &desk.live, symbol, dice.between(-0.0003, 0.0003), px, now_ms()).await.unwrap();
+                    desk.settle(symbol, dice.between(-0.0003, 0.0003), px).await;
                 }
             }
         }

@@ -1192,29 +1192,30 @@ async fn act(pool: &deadpool_postgres::Pool, live: &Live, trigger: &Trigger) {
 /// A funding time passed: every position held over it pays or takes it.
 async fn settle(pool: &deadpool_postgres::Pool, live: &Live, symbol: &str, rate: f64, mark: f64, at: i64) -> anyhow::Result<()> {
     let mut client = pool.get().await?;
-    let owners: Vec<String> = client
-        .query("SELECT owner FROM training_position WHERE symbol = $1 AND opened_at <= $2", &[&symbol, &at])
-        .await?
-        .iter()
-        .map(|r| r.get(0))
-        .collect();
-    for owner in owners {
-        let tx = client.transaction().await?;
-        if let Some(account) = lock(&tx, &owner).await?
-            && let Some(p) = position(&tx, &owner, symbol).await?.filter(|p| p.opened_at <= at)
-        {
-            let paid = funding_of(p.side, p.qty, mark, rate);
-            tx.execute("UPDATE training_position SET funding = funding + $3 WHERE owner = $1 AND symbol = $2", &[&owner, &symbol, &paid]).await?;
-            tx.execute("UPDATE training_account SET wallet = wallet + $2 WHERE owner = $1", &[&owner, &paid]).await?;
-            let signed = p.qty * p.side.dir();
-            tx.execute("INSERT INTO training_funding (owner, run, symbol, at, amount, rate, qty) VALUES ($1, $2, $3, $4, $5, $6, $7)", &[&owner, &account.run, &symbol, &at, &paid, &rate, &signed])
-                .await?;
-            tx.commit().await?;
-            live.bump(&owner);
-        } else {
-            tx.commit().await?;
-        }
+    for owner in held_over(&client, symbol, at).await? {
+        fund(&mut client, live, &owner, symbol, rate, mark, at).await?;
     }
+    Ok(())
+}
+
+/// The accounts holding a coin since before a funding time.
+async fn held_over(client: &tokio_postgres::Client, symbol: &str, at: i64) -> Result<Vec<String>, tokio_postgres::Error> {
+    Ok(client.query("SELECT owner FROM training_position WHERE symbol = $1 AND opened_at <= $2", &[&symbol, &at]).await?.iter().map(|r| r.get(0)).collect())
+}
+
+/// One account's position paying or taking a funding, if it still holds it.
+async fn fund(client: &mut tokio_postgres::Client, live: &Live, owner: &str, symbol: &str, rate: f64, mark: f64, at: i64) -> anyhow::Result<()> {
+    let tx = client.transaction().await?;
+    let Some(account) = lock(&tx, owner).await? else { return Ok(()) };
+    let Some(p) = position(&tx, owner, symbol).await?.filter(|p| p.opened_at <= at) else { return Ok(()) };
+    let paid = funding_of(p.side, p.qty, mark, rate);
+    tx.execute("UPDATE training_position SET funding = funding + $3 WHERE owner = $1 AND symbol = $2", &[&owner, &symbol, &paid]).await?;
+    tx.execute("UPDATE training_account SET wallet = wallet + $2 WHERE owner = $1", &[&owner, &paid]).await?;
+    let signed = p.qty * p.side.dir();
+    tx.execute("INSERT INTO training_funding (owner, run, symbol, at, amount, rate, qty) VALUES ($1, $2, $3, $4, $5, $6, $7)", &[&owner, &account.run, &symbol, &at, &paid, &rate, &signed])
+        .await?;
+    tx.commit().await?;
+    live.bump(owner);
     Ok(())
 }
 

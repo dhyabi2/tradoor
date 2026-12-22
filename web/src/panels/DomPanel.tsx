@@ -9,17 +9,24 @@
  * and each of the first two can start again on the clock by itself; a
  * right-click clears the levels above or below a row. The size filter judges
  * orders — the trades of one time and side — not single fills.
+ * Columns can be left out, added and put in another order (lib/dom-view). A
+ * profile that starts on the clock starts there on a market the server records:
+ * its minutes first, then the trades as they come; POC, VAH, VAL, VWAP and the
+ * open are marked on it.
  * In Training it also trades, on paper (see DomTrade); elsewhere it only reads.
  */
-import { createEffect, createMemo, createRoot, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createRoot, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { exchangeOfVenue } from '../lib/exchanges';
 import { useDismiss } from '../lib/dismiss';
 import { formatPrice } from '../lib/format';
 import { Icon } from '../lib/icons';
-import { bestAsk, bestBid, holdFlow, releaseFlow, Tally, type Flow, type FlowState, type Where } from '../lib/orderflow';
+import { bestAsk, bestBid, holdFlow, releaseFlow, Tally, type Flow, type FlowState, type Recorded, type Where } from '../lib/orderflow';
 import { readJson } from '../lib/prefs';
 import type { Order } from '../training/model';
-import { symbolOf } from '../lib/markets';
+import { api } from '../lib/api';
+import { ALL, columnsOf, FIXED, moved, SESSION, toggled, valueArea, type Area, type Col } from '../lib/dom-view';
+import { recordable, recordedMarkets } from '../lib/fp-settings';
+import { parseMarket, symbolOf } from '../lib/markets';
 import type { DomPanelState } from '../workspace/model';
 import { doc, marketOf, patchPanel } from '../workspace/store';
 import { MarketButton } from './common';
@@ -32,23 +39,51 @@ import { tradeOn } from '../trade/present';
 const ROW = 16;
 const HEAD = 18;
 
-type Col = 'profile' | 'bids' | 'sold' | 'price' | 'bought' | 'asks' | 'pulls';
-
-const COLS: readonly { key: Col; title: string; weight: number }[] = [
-  { key: 'profile', title: 'Volume', weight: 1.1 },
-  { key: 'bids', title: 'Bids', weight: 1 },
-  { key: 'sold', title: 'Sold', weight: 0.9 },
-  { key: 'price', title: 'Price', weight: 1.3 },
-  { key: 'bought', title: 'Bought', weight: 0.9 },
-  { key: 'asks', title: 'Asks', weight: 1 },
-  { key: 'pulls', title: 'Pull/Stack', weight: 1 },
-];
+/** What heads each column, and its share of the width. */
+const COLS: Record<Col, { title: string; weight: number }> = {
+  ba: { title: 'Sold | Bought', weight: 2.2 },
+  total: { title: 'Profile', weight: 1.9 },
+  profile: { title: 'Volume', weight: 1.1 },
+  pullB: { title: 'P/S bid', weight: 0.9 },
+  bids: { title: 'Bids', weight: 1 },
+  sold: { title: 'Sold', weight: 0.9 },
+  price: { title: 'Price', weight: 1.3 },
+  bought: { title: 'Bought', weight: 0.9 },
+  asks: { title: 'Asks', weight: 1 },
+  pullA: { title: 'P/S ask', weight: 0.9 },
+  pulls: { title: 'Pull/Stack', weight: 1 },
+  delta: { title: 'Delta', weight: 0.9 },
+};
+/** The columns counted from the volume profile. */
+const PROFILED: readonly Col[] = ['profile', 'ba', 'total'];
+const PULLED: readonly Col[] = ['pulls', 'pullB', 'pullA'];
+/** Too narrow for every column: the first of these goes, then the next, until each has this many pixels a share. */
+const GOES: readonly Col[] = ['delta', 'pulls', 'pullB', 'pullA', 'ba', 'profile', 'sold', 'total'];
+const SHARE_PX = 42;
 
 /** Columns that can be left out, and what they are. */
 const OPTIONAL: readonly { key: Col; label: string; tip: string }[] = [
+  { key: 'ba', label: 'Profile by side', tip: 'What the profile counted at each level: sold on the left, bought on the right' },
+  { key: 'total', label: 'Profile with levels', tip: 'Volume at each level, the value area lit, with POC, VAH, VAL, VWAP and the open marked' },
   { key: 'profile', label: 'Volume', tip: 'Volume traded at each level since the profile was last cleared, split by side' },
+  { key: 'pullB', label: 'Pull/Stack, bids', tip: 'Size pulled from a bid (orange) or stacked onto it (green) beyond what trades took, fading by half every 30 seconds' },
+  { key: 'sold', label: 'Sold', tip: 'Market sells at each level since Bought and Sold last started' },
+  { key: 'bought', label: 'Bought', tip: 'Market buys at each level since Bought and Sold last started' },
+  { key: 'pullA', label: 'Pull/Stack, asks', tip: 'Size pulled from an ask (orange) or stacked onto it (green) beyond what trades took, fading by half every 30 seconds' },
   { key: 'pulls', label: 'Pull/Stack', tip: 'Size pulled from a level (orange) or stacked onto it (green) beyond what trades took, fading by half every 30 seconds' },
+  { key: 'delta', label: 'Delta', tip: 'Bought less sold at each level since Bought and Sold last started' },
 ];
+const LABEL: Partial<Record<Col, string>> = { bids: 'Bids', price: 'Price', asks: 'Asks' };
+for (const o of OPTIONAL) LABEL[o.key] = o.label;
+const TIP = Object.fromEntries(OPTIONAL.map((o) => [o.key, o.tip])) as Partial<Record<Col, string>>;
+/** The right-click menu's own switches. */
+const QUICK = OPTIONAL.filter((o) => o.key === 'profile' || o.key === 'pulls');
+
+/** The candle that opens each of the profile's intervals. */
+const OPENS: Record<number, string> = { 60: '1h', 240: '4h', 1440: '1d' };
+const MINUTE = 60_000;
+/** The server has a minute whole this long after it ends. */
+const SETTLED_MS = 15_000;
 
 /** When Bought and Sold, and the volume profile, start again by themselves: minutes, on the clock. */
 const RESET_TRADES: readonly { value: number; label: string }[] = [
@@ -88,6 +123,9 @@ function boundAccount(panelId: string): { account: string; testnet: boolean } | 
   const v = readJson(`domAccount:${panelId}`) as { account?: unknown; testnet?: unknown } | null;
   return v && typeof v.account === 'string' ? { account: v.account, testnet: v.testnet === true } : null;
 }
+
+/** When the interval under way began, on the UTC clock. */
+const turnOf = (minutes: number): number => Math.floor(Date.now() / (minutes * MINUTE)) * minutes * MINUTE;
 
 const STATE_LABEL: Partial<Record<FlowState, string>> = { connecting: 'Connecting', stalled: 'Stalled', retrying: 'Reconnecting' };
 
@@ -189,15 +227,18 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       }
       if (t.minUsd !== props.panel.minUsd) {
         t.minUsd = props.panel.minUsd;
-        t.restart(f.prints);
+        t.load(null, f.prints);
       }
       if ((every.get(t) ?? 0) !== minutes) {
         every.set(t, minutes);
-        if (minutes === 0) t.restart(f.prints, 0);
+        if (minutes === 0) {
+          t.since = 0;
+          t.load(null, f.prints);
+        }
       }
       // On the clock: past an interval's turn, it counts from the turn.
       if (minutes > 0) {
-        const turn = Math.floor(Date.now() / (minutes * 60_000)) * minutes * 60_000;
+        const turn = turnOf(minutes);
         if (t.since < turn) t.restart(f.prints, turn);
       }
       return t;
@@ -206,14 +247,70 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
   };
 
   // Read on every frame: worked out once each time the setting changes, not each time it is read.
-  const hidden = createMemo(() => new Set(props.panel.hidden.split(',').filter(Boolean)));
-  const toggleColumn = (key: Col) => {
-    const set = new Set(hidden());
-    if (set.has(key)) set.delete(key);
-    else set.add(key);
-    patch({ hidden: [...set].join(',') });
-  };
-  const shown = createMemo(() => COLS.filter((c) => !hidden().has(c.key)));
+  const shown = createMemo(() => columnsOf(props.panel));
+  const setColumns = (cols: readonly Col[]) => patch({ columns: cols.join(',') });
+
+  /** The price the profile's interval opened at, and which interval. */
+  let opened: { turn: number; price: number } | null = null;
+  // The profile from its start: the server's minutes under the trades this browser has seen.
+  createEffect(() => {
+    const f = flow();
+    const minutes = props.panel.resetProfile;
+    const m = market();
+    const all = props.panel.minUsd === 0;
+    opened = null;
+    if (!f || minutes === 0 || bound?.testnet || !recordable(m)) return;
+    let alive = true;
+    let have: { turn: number; got: Recorded } | null = null;
+    let asking = 0;
+    let due = Date.now();
+    let broken = true;
+    const sync = async () => {
+      const turn = turnOf(minutes);
+      // Cleared by hand since: from there on only what comes.
+      const wanted = () => alive && (tallies()?.profile.since ?? 0) <= turn;
+      // Minutes are not told apart by order, so a size filter counts only what comes.
+      if (!all || !wanted() || !(await recordedMarkets()).has(m)) return;
+      const until = Math.floor((Date.now() - SETTLED_MS) / MINUTE) * MINUTE;
+      const from = have?.turn === turn ? have.got.until : turn;
+      if (until <= from) return;
+      const { bars } = await api.footprint(m, from, until - 1);
+      if (!wanted()) return;
+      have = { turn, got: { minutes: have?.turn === turn ? [...have.got.minutes, ...bars] : bars, until } };
+      tallies()!.profile.load(have.got, f.prints);
+      f.version += 1;
+    };
+    const open = async () => {
+      const turn = turnOf(minutes);
+      if (opened?.turn === turn || Date.now() < asking) return;
+      asking = Date.now() + 30_000;
+      const { rowsIn } = await import('../engine/exchange-rest');
+      const row = (await rowsIn(parseMarket(m)!, OPENS[minutes]!, { start: turn, end: turn + minutes * MINUTE - 1 }, 1)).find((r) => r[0] === turn);
+      if (!alive || !row) return;
+      opened = { turn, price: row[1]! };
+      f.version += 1;
+    };
+    const beat = () => {
+      // Trades missed while the stream was down, or before it began, are in the server's minutes once those are whole.
+      if (f.state.prints !== 'live') broken = true;
+      else if (broken) {
+        broken = false;
+        due = Math.max(due, Date.now() + MINUTE + SETTLED_MS + 5_000);
+      }
+      void open().catch(() => {});
+      if (Date.now() < due) return;
+      due = Number.POSITIVE_INFINITY;
+      sync().catch(() => (due = Date.now() + 30_000));
+    };
+    untrack(() => void sync().catch(() => {}));
+    due = Date.now() + MINUTE + SETTLED_MS + 5_000;
+    const timer = setInterval(beat, 5_000);
+    untrack(beat);
+    onCleanup(() => {
+      alive = false;
+      clearInterval(timer);
+    });
+  });
 
   let host!: HTMLDivElement;
   let canvas!: HTMLCanvasElement;
@@ -226,6 +323,21 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
   let hover = -1;
   /** An order of yours being dragged to another row, and the row it left. */
   let drag: { order: Order; from: number } | null = null;
+  /** The profile's levels, as rows, worked out twice a second: from every level traded, not those on screen. */
+  let levels: { at: number; step: number; tally: Tally; area: Area | null } | null = null;
+  const areaOf = (t: Tally, step: number, unit: 'usd' | 'coins'): Area | null => {
+    const now = Date.now();
+    if (levels && levels.tally === t && levels.step === step && now - levels.at < 500) return levels.area;
+    const rows = new Map<number, number>();
+    for (const side of [t.sold, t.bought]) {
+      for (const [p, q] of side) {
+        const row = Math.floor(p / step + 1e-9);
+        rows.set(row, (rows.get(row) ?? 0) + sized(q, p, unit));
+      }
+    }
+    levels = { at: now, step, tally: t, area: valueArea(rows) };
+    return levels.area;
+  };
   /** As last drawn, for the pointer: the row step and the columns' edges. */
   let layout = { step: 0, decimals: 2, rows: 0, cols: [] as { key: Col; x: number; w: number }[] };
 
@@ -239,13 +351,16 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     ctx.textBaseline = 'middle';
 
     // The columns, by weight across the width.
-    // Too narrow for every column: Pull/Stack goes first, then Volume.
-    const list = shown().filter((col) => !(col.key === 'pulls' && w < 300) && !(col.key === 'profile' && w < 250));
-    const total = list.reduce((s, col) => s + col.weight, 0);
+    let list = shown();
+    const weigh = () => list.reduce((s, key) => s + COLS[key].weight, 0);
+    // Sold and Bought stay in the narrowest ladder, but make way together for a profile with its levels.
+    const levelled = list.includes('total');
+    for (const key of GOES) if (w < weigh() * SHARE_PX && (levelled || key !== 'sold')) list = list.filter((k) => k !== key && !(key === 'sold' && k === 'bought'));
+    const total = weigh();
     let x = 0;
-    const cols = list.map((col) => {
-      const cw = (w * col.weight) / total;
-      const out = { key: col.key, x, w: cw };
+    const cols = list.map((key) => {
+      const cw = (w * COLS[key].weight) / total;
+      const out = { key, x, w: cw };
       x += cw;
       return out;
     });
@@ -255,8 +370,8 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     ctx.textAlign = 'center';
     const unit = props.panel.unit;
     for (const col of cols) {
-      const title = COLS.find((k) => k.key === col.key)!.title.toUpperCase();
-      ctx.fillText(col.key === 'price' || col.key === 'pulls' || unit === 'coins' ? title : `${title} $`, col.x + col.w / 2, HEAD / 2);
+      const title = COLS[col.key].title.toUpperCase();
+      ctx.fillText(col.key === 'price' || col.key === 'ba' || PULLED.includes(col.key) || unit === 'coins' ? title : `${title} $`, col.x + col.w / 2, HEAD / 2);
     }
     ctx.globalAlpha = 1;
     ctx.fillStyle = c.border;
@@ -282,7 +397,8 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     const ref = Number.isFinite(last) ? last : (bb + ba) / 2;
     const step = tick * (props.panel.ticks || autoTicks(tick, ref));
     const decimals = stepDecimals(step);
-    const rows = Math.max(1, Math.floor((h - HEAD) / ROW));
+    const foot = props.panel.totals ? ROW + 2 : 0;
+    const rows = Math.max(1, Math.floor((h - HEAD - foot) / ROW));
     const down = (p: number) => Math.floor(p / step + 1e-9);
     const up = (p: number) => Math.ceil(p / step - 1e-9);
     const refRow = down(ref);
@@ -301,7 +417,8 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     const asks = new Float64Array(rows);
     const sold = new Float64Array(rows);
     const bought = new Float64Array(rows);
-    const pulls = new Float64Array(rows);
+    const pullB = new Float64Array(rows);
+    const pullA = new Float64Array(rows);
     const profSold = new Float64Array(rows);
     const profBought = new Float64Array(rows);
     const into = (arr: Float64Array, bucket: number, v: number) => {
@@ -314,12 +431,15 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     book.asks.within(low, high, (p, q) => into(asks, up(p), sized(q, p, unit)));
     for (const [p, q] of t.sold) into(sold, down(p), sized(q, p, unit));
     for (const [p, q] of t.bought) into(bought, up(p), sized(q, p, unit));
-    if (cols.some((col) => col.key === 'profile')) {
+    if (cols.some((col) => PROFILED.includes(col.key))) {
+      // Both sides round down: a price is one row of a profile, whoever took it.
       for (const [p, q] of profile.sold) into(profSold, down(p), sized(q, p, unit));
-      for (const [p, q] of profile.bought) into(profBought, up(p), sized(q, p, unit));
+      for (const [p, q] of profile.bought) into(profBought, down(p), sized(q, p, unit));
     }
     const now = Date.now();
-    if (cols.some((col) => col.key === 'pulls')) for (const p of book.pulls.keys()) into(pulls, p <= bb ? down(p) : up(p), sized(t.pull(book, p, now), p, unit));
+    if (cols.some((col) => PULLED.includes(col.key))) for (const p of book.pulls.keys()) into(p <= bb ? pullB : pullA, p <= bb ? down(p) : up(p), sized(t.pull(book, p, now), p, unit));
+    const pulls = pullB.map((v, i) => v + pullA[i]!);
+    const deltas = bought.map((v, i) => v - sold[i]!);
     const most = (...arrs: Float64Array[]) => {
       let m = 1e-12;
       for (const a of arrs) for (const v of a) if (Math.abs(v) > m) m = Math.abs(v);
@@ -329,7 +449,19 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
     const tradeMax = most(sold, bought);
     let profileMax = 1e-12;
     for (let i = 0; i < rows; i++) profileMax = Math.max(profileMax, profBought[i]! + profSold[i]!);
-    const pullMax = most(pulls);
+    const sideMax = most(profSold, profBought);
+    const pullMax = most(pullB, pullA, pulls);
+    const deltaMax = most(deltas);
+    const tags = new Map<number, string[]>();
+    const area = cols.some((col) => col.key === 'total') ? areaOf(profile, step, unit) : null;
+    if (area) {
+      const tag = (row: number, name: string) => tags.set(row, [...(tags.get(row) ?? []), name]);
+      tag(area.high, 'VAH');
+      tag(area.low, 'VAL');
+      tag(down(profile.value / profile.volume), 'VWAP');
+      tag(area.poc, 'POC');
+      if (opened) tag(down(opened.price), 'Open');
+    }
 
     const lastRow = Number.isFinite(last) ? top - down(last) : -1;
     const lastBuy = f.prints.count > 0 && f.prints.buy[(f.prints.count - 1) % f.prints.size] === 1;
@@ -352,6 +484,32 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       ctx.globalAlpha = 1;
     };
 
+    const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${compact(Math.abs(v))}`;
+    const pulled = (v: number, col: { x: number; w: number }, y: number) => {
+      if (Math.abs(v) < bookMax * 1e-4) return;
+      const color = v < 0 ? c.warn : c.bull;
+      ctx.globalAlpha = 0.25 * Math.min(1, Math.abs(v) / pullMax);
+      ctx.fillStyle = color;
+      ctx.fillRect(col.x + 1, y + 1, col.w - 2, ROW - 2);
+      ctx.globalAlpha = 1;
+      text(signed(v), col, y, 'center', color, Math.abs(v) >= pullMax * 0.5);
+    };
+    const solid = props.panel.solid === true;
+    const bookAlpha = solid ? 0.5 : 0.2;
+    if (solid) {
+      // Each side's columns filled where it can rest: the bids down from the best, the asks up from theirs.
+      ctx.globalAlpha = 0.22;
+      const [bidTop, askEnd] = [Math.max(0, bidRow), Math.min(rows, askRow + 1)];
+      for (const col of cols) {
+        const bid = col.key === 'bids' || col.key === 'pullB';
+        if (!bid && col.key !== 'asks' && col.key !== 'pullA') continue;
+        ctx.fillStyle = bid ? c.bull : c.bear;
+        if (bid && bidTop < rows) ctx.fillRect(col.x, HEAD + bidTop * ROW, col.w, (rows - bidTop) * ROW);
+        else if (!bid && askEnd > 0) ctx.fillRect(col.x, HEAD, col.w, askEnd * ROW);
+      }
+      ctx.globalAlpha = 1;
+    }
+
     for (let r = 0; r < rows; r++) {
       const y = HEAD + r * ROW;
       const price = (top - r) * step;
@@ -370,6 +528,41 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       }
       for (const col of cols) {
         switch (col.key) {
+          case 'ba': {
+            const half = col.w / 2;
+            const [left, right] = [{ x: col.x, w: half }, { x: col.x + half, w: half }];
+            if (profSold[r]! > 0) {
+              bar(left, y, profSold[r]! / sideMax, c.bear, 0.45, true);
+              text(compact(profSold[r]!), left, y, 'left', c.text, profSold[r]! >= sideMax * 0.999);
+            }
+            if (profBought[r]! > 0) {
+              bar(right, y, profBought[r]! / sideMax, c.bull, 0.45, false);
+              text(compact(profBought[r]!), right, y, 'right', c.text, profBought[r]! >= sideMax * 0.999);
+            }
+            break;
+          }
+          case 'total': {
+            const v = profBought[r]! + profSold[r]!;
+            const row = top - r;
+            const names = tags.get(row);
+            const poc = area?.poc === row;
+            if (v > 0) {
+              const inside = !!area && row <= area.high && row >= area.low;
+              bar(col, y, v / profileMax, poc ? c.warn : inside ? c.primary : c.text, poc ? 0.5 : inside ? 0.32 : 0.16, false);
+              text(compact(v), col, y, 'left', c.text, poc);
+            }
+            if (names) {
+              const label = names.join('/');
+              const room = col.w - 14 - (v > 0 ? ctx.measureText(compact(v)).width : 0);
+              ctx.font = `700 9px ${c.font}`;
+              if (ctx.measureText(label).width <= room) {
+                ctx.textAlign = 'right';
+                ctx.fillStyle = poc ? c.warn : c.text;
+                ctx.fillText(label, col.x + col.w - 5, y + ROW / 2 + 0.5);
+              }
+            }
+            break;
+          }
           case 'profile': {
             const total = profBought[r]! + profSold[r]!;
             if (total <= 0) break;
@@ -382,14 +575,14 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
           case 'bids':
             if (bids[r]! > 0) {
               const share = bids[r]! / bookMax;
-              bar(col, y, share, c.bull, 0.2, true);
+              bar(col, y, share, c.bull, bookAlpha, true);
               text(compact(bids[r]!), col, y, 'right', c.text, share >= 0.5, share >= 0.5 ? 1 : 0.8);
             }
             break;
           case 'asks':
             if (asks[r]! > 0) {
               const share = asks[r]! / bookMax;
-              bar(col, y, share, c.bear, 0.2, false);
+              bar(col, y, share, c.bear, bookAlpha, false);
               text(compact(asks[r]!), col, y, 'left', c.text, share >= 0.5, share >= 0.5 ? 1 : 0.8);
             }
             break;
@@ -407,17 +600,23 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
               text(compact(bought[r]!), col, y, 'left', c.bull, share >= 0.5);
             }
             break;
-          case 'pulls': {
-            const v = pulls[r]!;
-            if (Math.abs(v) < bookMax * 1e-4) break;
-            const color = v < 0 ? c.warn : c.bull;
-            ctx.globalAlpha = 0.25 * Math.min(1, Math.abs(v) / pullMax);
-            ctx.fillStyle = color;
-            ctx.fillRect(col.x + 1, y + 1, col.w - 2, ROW - 2);
-            ctx.globalAlpha = 1;
-            text(`${v > 0 ? '+' : '−'}${compact(Math.abs(v))}`, col, y, 'center', color, Math.abs(v) >= pullMax * 0.5);
+          case 'pulls':
+            pulled(pulls[r]!, col, y);
             break;
-          }
+          case 'pullB':
+            pulled(pullB[r]!, col, y);
+            break;
+          case 'pullA':
+            pulled(pullA[r]!, col, y);
+            break;
+          case 'delta':
+            if (bought[r]! > 0 || sold[r]! > 0) {
+              const v = deltas[r]!;
+              const color = v < 0 ? c.bear : c.bull;
+              bar(col, y, Math.abs(v) / deltaMax, color, 0.35, false);
+              text(signed(v), col, y, 'left', color, Math.abs(v) >= deltaMax * 0.5);
+            }
+            break;
           case 'price': {
             const isLast = r === lastRow;
             if (isLast) {
@@ -482,11 +681,43 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
 
     // The best bid and ask: a line under the one and over the other.
     ctx.fillStyle = c.border;
-    for (const col of cols) if (col.key !== 'profile') ctx.fillRect(col.x + col.w - 1, HEAD, 1, h - HEAD);
+    for (const col of cols) if (!PROFILED.includes(col.key)) ctx.fillRect(col.x + col.w - 1, HEAD, 1, h - HEAD);
     ctx.fillStyle = c.bull;
     if (bidRow >= 0 && bidRow < rows) ctx.fillRect(0, HEAD + bidRow * ROW, w, 1);
     ctx.fillStyle = c.bear;
     if (askRow >= 0 && askRow < rows) ctx.fillRect(0, HEAD + (askRow + 1) * ROW - 1, w, 1);
+
+    // Under the columns: the book and what traded in the rows on screen, and the whole of the profile.
+    if (foot > 0) {
+      const y = h - ROW;
+      ctx.fillStyle = c.surface;
+      ctx.fillRect(0, y - 2, w, ROW + 2);
+      ctx.fillStyle = c.border;
+      ctx.fillRect(0, y - 2, w, 1);
+      const sum = (arr: Float64Array) => arr.reduce((a, b) => a + b, 0);
+      const tone = (v: number) => (v < 0 ? c.bear : v > 0 ? c.bull : c.text);
+      const whole = (v: number) => compact(sized(v, ref, unit));
+      const pull = (arr: Float64Array, col: { x: number; w: number }) => {
+        const v = sum(arr);
+        text(signed(v), col, y, 'center', v < 0 ? c.warn : v > 0 ? c.bull : c.text, true);
+      };
+      for (const col of cols) {
+        const half = col.w / 2;
+        if (col.key === 'ba') {
+          text(whole((profile.volume - profile.delta) / 2), { x: col.x, w: half }, y, 'left', c.bear, true);
+          text(whole((profile.volume + profile.delta) / 2), { x: col.x + half, w: half }, y, 'right', c.bull, true);
+        } else if (col.key === 'total') text(whole(profile.volume), col, y, 'left', c.text, true);
+        else if (col.key === 'profile') text(whole(profile.volume), col, y, 'right', c.text, true);
+        else if (col.key === 'bids') text(compact(sum(bids)), col, y, 'right', c.text, true);
+        else if (col.key === 'asks') text(compact(sum(asks)), col, y, 'left', c.text, true);
+        else if (col.key === 'sold') text(compact(sum(sold)), col, y, 'right', c.bear, true);
+        else if (col.key === 'bought') text(compact(sum(bought)), col, y, 'left', c.bull, true);
+        else if (col.key === 'pulls') pull(pulls, col);
+        else if (col.key === 'pullB') pull(pullB, col);
+        else if (col.key === 'pullA') pull(pullA, col);
+        else if (col.key === 'delta') text(signed(sum(deltas)), col, y, 'left', tone(sum(deltas)), true);
+      }
+    }
 
     // The totals go with the profile: what traded since it was last cleared.
     const delta = sized(profile.delta, ref, unit);
@@ -510,7 +741,7 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       return true;
     });
     createEffect(() => {
-      void [props.panel.minUsd, props.panel.unit, props.panel.ticks, props.panel.hidden, props.panel.resetTrades, props.panel.resetProfile, flow(), auto(), Object.values(doc.theme)];
+      void [props.panel.minUsd, props.panel.unit, props.panel.ticks, shown(), props.panel.solid, props.panel.totals, props.panel.resetTrades, props.panel.resetProfile, flow(), auto(), Object.values(doc.theme)];
       colors = null;
       view.redraw();
     });
@@ -524,7 +755,9 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
   const rowAt = (e: MouseEvent): number => {
     const rect = host.getBoundingClientRect();
     const y = e.clientY - rect.top - HEAD;
-    return y < 0 ? -1 : Math.floor(y / ROW);
+    const r = y < 0 ? -1 : Math.floor(y / ROW);
+    // Below the last row, the totals: no price there to trade at.
+    return r < layout.rows ? r : -1;
   };
   const colAt = (e: MouseEvent): Col | null => {
     const x = e.clientX - host.getBoundingClientRect().left;
@@ -617,16 +850,46 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
       </Show>
       <Show when={columnsOpen()}>
         <div class="menu dom-menu" onPointerDown={(e) => e.stopPropagation()}>
+          <div class="cap">{tl('Layout')}</div>
+          <div class="group">
+            <button data-tip="Volume, the book with what traded, and Pull/Stack" onClick={() => patch({ columns: '', hidden: '', solid: false, totals: false })}>
+              {tl('Standard')}
+            </button>
+            <button data-tip="The day's profile with its levels, Pull/Stack beside each side of the book, and the running delta: made for a wide panel" onClick={() => patch({ columns: SESSION.join(','), solid: true, totals: true, resetProfile: 1440 })}>
+              {tl('Session profile')}
+            </button>
+          </div>
           <div class="cap">{tl('Columns')}</div>
-          <For each={OPTIONAL}>
-            {(o) => (
-              <button data-tip={o.tip} classList={{ cur: !hidden().has(o.key) }} onClick={() => toggleColumn(o.key)}>
-                <span>{tl(o.label)}</span>
-                <span>{tl(hidden().has(o.key) ? 'Off' : 'On')}</span>
-              </button>
-            )}
+          <For each={[...shown(), ...ALL.filter((k) => !shown().includes(k))]}>
+            {(key) => {
+              const at = () => shown().indexOf(key);
+              const fixed = FIXED.includes(key);
+              return (
+                <div class="dom-col">
+                  <button disabled={fixed} data-tip={TIP[key]} classList={{ cur: at() >= 0 && !fixed }} onClick={() => setColumns(toggled(shown(), key))}>
+                    <span>{tl(LABEL[key]!)}</span>
+                    <span>{fixed ? '' : tl(at() >= 0 ? 'On' : 'Off')}</span>
+                  </button>
+                  <button class="dom-move" aria-label={tl('Move left')} data-tip="Move left" disabled={at() <= 0} onClick={() => setColumns(moved(shown(), key, -1))}>
+                    <Icon name="up" size={10} />
+                  </button>
+                  <button class="dom-move down" aria-label={tl('Move right')} data-tip="Move right" disabled={at() < 0 || at() === shown().length - 1} onClick={() => setColumns(moved(shown(), key, 1))}>
+                    <Icon name="up" size={10} />
+                  </button>
+                </div>
+              );
+            }}
           </For>
-          <Resets label="Volume profile starts again" tip="On the clock: 1h at the top of each hour, 4h at 00:00, 04:00… UTC, Day at 00:00 UTC" choices={RESET_PROFILE} value={props.panel.resetProfile} pick={(v) => patch({ resetProfile: v })} />
+          <div class="cap">{tl('Style')}</div>
+          <button data-tip="The book's columns filled in their side's colour" classList={{ cur: props.panel.solid === true }} onClick={() => patch({ solid: !props.panel.solid })}>
+            <span>{tl('Solid book')}</span>
+            <span>{tl(props.panel.solid ? 'On' : 'Off')}</span>
+          </button>
+          <button data-tip="A row under the columns: the book and trades in the rows on screen, and the whole of the profile" classList={{ cur: props.panel.totals === true }} onClick={() => patch({ totals: !props.panel.totals })}>
+            <span>{tl('Totals row')}</span>
+            <span>{tl(props.panel.totals ? 'On' : 'Off')}</span>
+          </button>
+          <Resets label="Volume profile starts again" tip="On the clock: 1h at the top of each hour, 4h at 00:00, 04:00… UTC, Day at 00:00 UTC. Where the server records the market, it counts from that moment, not from when the DOM opened; with a size filter, only from then on" choices={RESET_PROFILE} value={props.panel.resetProfile} pick={(v) => patch({ resetProfile: v })} />
           <Resets label="Bought & sold start again" tip="On the clock: 5m at :00, :05, :10…" choices={RESET_TRADES} value={props.panel.resetTrades} pick={(v) => patch({ resetTrades: v })} />
         </div>
       </Show>
@@ -703,11 +966,11 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
               {/* The toolbar's Clear, which a narrow DOM folds away. */}
               <For each={PARTS}>{(p) => <button onClick={() => clear(p.part)}>{tl('Clear')} {p.label.toLowerCase()}</button>}</For>
               {/* The toolbar's column switches, which a narrow DOM folds away. */}
-              <For each={OPTIONAL}>
+              <For each={QUICK}>
                 {(o) => (
-                  <button onClick={() => toggleColumn(o.key)}>
+                  <button onClick={() => setColumns(toggled(shown(), o.key))}>
                     <span>{tl(o.label)} {tl('column')}</span>
-                    <span class="dim">{tl(hidden().has(o.key) ? 'Off' : 'On')}</span>
+                    <span class="dim">{tl(shown().includes(o.key) ? 'On' : 'Off')}</span>
                   </button>
                 )}
               </For>

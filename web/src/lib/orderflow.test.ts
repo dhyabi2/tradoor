@@ -137,6 +137,29 @@ Deno.test('a tally counts by price, filtered by order, and forgets what is clear
   assertEquals([tally.sold.size, tally.volume], [0, 0]);
 });
 
+Deno.test('recorded minutes stand under the trades held, none counted twice', () => {
+  const prints = new Prints(64);
+  prints.push(119_000, 101, 1, true);
+  prints.push(121_000, 101, 2, true);
+  const tally = new Tally(0, 60_000);
+  tally.read(prints);
+  assertEquals(tally.volume, 3);
+  const minutes = [{ at: 0, levels: [[90, 9, 9]] as [number, number, number][] }, { at: 60_000, levels: [[100, 1, 3], [101, 1, 0]] as [number, number, number][] }];
+  tally.load({ minutes, until: 120_000 }, prints);
+  assertEquals([...tally.bought], [[100, 1], [101, 3]], 'the trade at 119 s is in the minute the server has');
+  assertEquals([...tally.sold], [[100, 3]], 'and a minute before the start is left out');
+  assertEquals([tally.volume, tally.delta, tally.value, tally.high, tally.low], [7, 1, 703, 101, 100]);
+  prints.push(122_000, 102, 1, false);
+  tally.read(prints);
+  assertEquals([tally.volume, tally.high], [8, 102], 'live from there');
+  tally.clear('below', 101, 130_000);
+  tally.restart(prints);
+  assert(!tally.bought.has(100), 'a level cleared stays cleared');
+  tally.clear('all', 0, 140_000);
+  tally.restart(prints);
+  assertEquals([tally.volume, tally.value], [0, 0], 'and so does a whole one');
+});
+
 Deno.test('pulls show from the last clear', () => {
   const book = new Book();
   book.reset({ bids: [[100, 5]], asks: [], last: undefined });

@@ -209,8 +209,14 @@ export interface DomPanelState extends PanelBase {
   /** Orders smaller than this, in dollars, are left out of what traded. */
   minUsd: number;
   unit: SizeUnit;
-  /** Columns left out: `profile`, `pulls`. */
+  /** Columns left out: `profile`, `pulls`; read only until `columns` is set. */
   hidden: string;
+  /** The columns shown, left to right (lib/dom-view); unset, the standard ones. */
+  columns?: string;
+  /** The book's columns filled in their side's colour. */
+  solid?: boolean;
+  /** A row of totals under the columns. */
+  totals?: boolean;
   /** Minutes after which Bought and Sold start again, on the clock; 0, never. */
   resetTrades: number;
   /** Minutes after which the volume profile starts again, on the clock — 1440, each UTC day; 0, never. */
@@ -575,6 +581,9 @@ function readPanel(id: string, raw: unknown): Panel | null {
       const ticks = Number(raw.ticks);
       if (Number.isInteger(ticks) && ticks >= 0 && ticks <= 100_000) p.ticks = ticks;
       p.hidden = str(raw.hidden, '').slice(0, 40);
+      if (raw.columns) p.columns = str(raw.columns, '').slice(0, 90);
+      p.solid = raw.solid === true;
+      p.totals = raw.totals === true;
       for (const key of ['resetTrades', 'resetProfile'] as const) {
         const m = Number(raw[key]);
         if (Number.isInteger(m) && m > 0 && m <= 1440) p[key] = m;

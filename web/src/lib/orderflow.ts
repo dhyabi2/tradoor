@@ -696,12 +696,22 @@ export function recentGroups(prints: Prints, minUsd: number, max: number, scanLi
 export type Where = 'all' | 'above' | 'below';
 const reaches = (where: Where, price: number) => (p: number): boolean => where === 'all' || (where === 'above' ? p > price : p < price);
 
+/** Minutes the server recorded, as volume by price — when each began, and `[price, bought, sold]` at each level — whole up to `until`. */
+export interface Recorded {
+  minutes: readonly { at: number; levels: readonly (readonly [number, number, number])[] }[];
+  until: number;
+}
+
 /** What a DOM shows of trades since it was cleared: by price, bought and sold, and the totals. */
 export class Tally {
   readonly bought = new Map<number, number>();
   readonly sold = new Map<number, number>();
   volume = 0;
   delta = 0;
+  /** Coins times price, summed: over `volume`, the VWAP. */
+  value = 0;
+  /** What traded before this browser listened, from the server; the trades held count from its end. */
+  private recorded: Recorded | null = null;
   high = Number.NEGATIVE_INFINITY;
   low = Number.POSITIVE_INFINITY;
   /** The trades read so far, as a count of all pushed. */
@@ -725,7 +735,7 @@ export class Tally {
     for (; this.cursor < prints.count; this.cursor++) {
       const i = prints.at(this.cursor);
       const time = prints.time[i]!;
-      if (time < this.since || this.cleared(time, prints.price[i]!)) continue;
+      if (time < this.since || (this.recorded && time < this.recorded.until) || this.cleared(time, prints.price[i]!)) continue;
       const buy = prints.buy[i] === 1;
       const usd = prints.qty[i]! * prints.price[i]!;
       if (!this.open || this.open.time !== time || this.open.buy !== buy) this.open = { time, buy, usd: 0, counted: false, idx: [] };
@@ -749,14 +759,24 @@ export class Tally {
   }
 
   private count(prints: Prints, i: number): void {
-    const price = prints.price[i]!;
-    const qty = prints.qty[i]!;
-    const into = prints.buy[i] === 1 ? this.bought : this.sold;
+    this.add(prints.price[i]!, prints.qty[i]!, prints.buy[i] === 1);
+  }
+
+  private add(price: number, qty: number, buy: boolean): void {
+    if (!(qty > 0)) return;
+    const into = buy ? this.bought : this.sold;
     into.set(price, (into.get(price) ?? 0) + qty);
     this.volume += qty;
-    this.delta += prints.buy[i] === 1 ? qty : -qty;
+    this.delta += buy ? qty : -qty;
+    this.value += qty * price;
     if (price > this.high) this.high = price;
     if (price < this.low) this.low = price;
+  }
+
+  /** The server's minutes under the trades held, which count from where those end; null, the trades alone. */
+  load(recorded: Recorded | null, prints: Prints): void {
+    this.recorded = recorded;
+    this.restart(prints);
   }
 
   /** What traded — everywhere, or above or below `price` — forgotten from `now` on. */
@@ -766,9 +786,11 @@ export class Tally {
     if (where !== 'all') this.clears.push({ at: now, above: where === 'above', price });
     else {
       this.since = now;
+      this.recorded = null;
       this.clears = [];
       this.volume = 0;
       this.delta = 0;
+      this.value = 0;
       this.high = Number.NEGATIVE_INFINITY;
       this.low = Number.POSITIVE_INFINITY;
     }
@@ -788,8 +810,17 @@ export class Tally {
     this.sold.clear();
     this.volume = 0;
     this.delta = 0;
+    this.value = 0;
     this.high = Number.NEGATIVE_INFINITY;
     this.low = Number.POSITIVE_INFINITY;
+    for (const m of this.recorded?.minutes ?? []) {
+      if (m.at < since) continue;
+      for (const [price, bought, sold] of m.levels) {
+        if (this.cleared(m.at, price)) continue;
+        this.add(price, bought, true);
+        this.add(price, sold, false);
+      }
+    }
     this.cursor = prints.first;
     this.open = null;
     this.read(prints);

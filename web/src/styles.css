@@ -1008,7 +1008,17 @@ table.tape tr.big td { font-weight: 700; background: color-mix(in oklab, current
 .flowpanel .toolbar .tb, .dom-trade .tb { height: 18px; line-height: 1; padding-top: 3px; padding-bottom: 1px; }
 .flowpanel .toolbar select { padding-top: 2px; padding-bottom: 0; }
 .flowpanel .toolbar .symbol { padding-top: 1px; }
-.dom-menu { top: 26px; right: 4px; min-width: 190px; }
+.dom-menu { top: 26px; right: 4px; min-width: 210px; max-height: calc(100% - 30px); overflow-y: auto; }
+.dom-col { display: flex; }
+.dom-col button { flex: 1; }
+.menu .dom-col button:disabled { color: var(--muted); }
+/* The words on their cap height, so they sit in the middle of the row. */
+.dom-menu button > span { text-box: trim-both cap alphabetic; }
+.dom-menu button:has(> span) { padding-top: 7px; padding-bottom: 7px; }
+.dom-col .dom-move { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; padding: 0; color: var(--muted); }
+.dom-col .dom-move:disabled { opacity: 0.3; }
+.dom-move svg { transform: rotate(-90deg); }
+.dom-move.down svg { transform: rotate(90deg); }
 .dom-menu .cap { padding: 6px 8px 2px; border-top: 1px solid var(--border); font-size: .5625rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
 .dom-menu .cap:first-child { border-top: 0; }
 .dom-menu .group { border-top: 0; padding-top: 2px; }

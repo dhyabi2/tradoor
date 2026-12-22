@@ -20,6 +20,9 @@
 //! first, the key second. A server in local mode has one account, its owner's,
 //! and skips the account check.
 //!
+//! Online is on screen within the last ten minutes, signed in or not. Bots that
+//! say what they are (`is_bot`) are told the count and not counted.
+//!
 //! Ids are free to make up, so one address may only say so many are here: its
 //! pings a minute are limited, and more tightly the ids not yet seen today.
 //!
@@ -40,8 +43,8 @@ use sha2::{Digest, Sha256};
 use crate::api::{owner, ApiResult, AppState};
 use crate::limits::{self, Limits, Rate};
 
-/// On screen within this long counts as here now.
-const ONLINE_MS: i64 = 2 * 60_000;
+/// On screen within this long counts as online.
+const ONLINE_MS: i64 = 10 * 60_000;
 const RECENT_MS: i64 = 15 * 60_000;
 const DAY_MS: i64 = 86_400_000;
 /// Browsers held at most: past this, new ones are not counted rather than held.
@@ -70,7 +73,7 @@ pub struct Presence {
     key: Option<String>,
     started: i64,
     up: Instant,
-    /// How many are here now, as last worked out: what every page is told.
+    /// How many are online, as last worked out: what every page is told.
     online: AtomicUsize,
     /// The five minutes being sampled, from when, and the most here in them so far.
     sample: Mutex<(i64, usize)>,
@@ -223,7 +226,7 @@ impl Presence {
         Counts { online: online_ids.len(), recent: seen.values().filter(|at| now - **at < RECENT_MS).count(), today, online_ids }
     }
 
-    /// How many have tradoor on screen now, worked out at the last tick: a number, never who.
+    /// How many had tradoor on screen in the last ten minutes, worked out at the last tick: a number, never who.
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
     }
@@ -337,17 +340,38 @@ fn now_ms() -> i64 {
 }
 
 /// `POST /api/presence`: this browser has tradoor on screen. Answered with how
-/// many have it on screen now, for the count beside the messenger, and when
+/// many are online, for the count beside the messenger, and when
 /// tradoor's developer last wrote in it, for the dot on its button. Past its
 /// address's limits it is refused, and not counted.
 pub async fn ping(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     let id = owner(&headers)?;
     let now = now_ms();
+    if is_bot(&headers) {
+        return Ok(answer(&state));
+    }
     if !state.presence.within(&state.limits, limits::client(&headers).as_deref(), &id, now) {
         return Ok(limits::too_many("presence calls"));
     }
     state.presence.here(&id, now);
-    Ok(Json(json!({ "online": state.presence.online().max(1), "dev": state.messenger.dev_at() })).into_response())
+    Ok(answer(&state))
+}
+
+fn answer(state: &AppState) -> Response {
+    Json(json!({ "online": state.presence.online().max(1), "dev": state.messenger.dev_at() })).into_response()
+}
+
+/// Whether the caller says it is no reader: a crawler, a link preview, a
+/// browser run by a script, a bare HTTP client, or nothing at all. One that
+/// passes for a browser is not told apart here; the limits hold it.
+fn is_bot(headers: &HeaderMap) -> bool {
+    const NAMES: [&str; 18] = [
+        "crawler", "spider", "slurp", "facebookexternalhit", "preview", "embedly", "headless", "phantomjs", "lighthouse", "puppeteer", "playwright", "selenium",
+        "curl/", "wget/", "python", "go-http-client", "node-fetch", "okhttp",
+    ];
+    let agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    // `Googlebot/2.1`, `bingbot;`, `AdsBot-Google`; not a Cubot, which is a phone.
+    let bot = agent.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.ends_with("bot") && word != "cubot");
+    agent.trim().is_empty() || bot || NAMES.iter().any(|n| agent.contains(n))
 }
 
 /// The admin account's username: the only account the status page answers,
@@ -608,11 +632,11 @@ mod tests {
     }
 
     #[test]
-    fn a_browser_on_screen_counts_as_here_for_two_minutes_and_today_for_the_day() {
+    fn a_browser_on_screen_counts_as_online_for_ten_minutes_and_today_for_the_day() {
         let p = presence(None);
         let now = 20_000 * DAY_MS + 12 * 3_600_000;
-        p.here("a", now - 60_000);
-        p.here("b", now - 5 * 60_000);
+        p.here("a", now - 9 * 60_000);
+        p.here("b", now - 11 * 60_000);
         p.here("c", now - 11 * 3_600_000);
         p.here("d", now - 13 * 3_600_000);
         let c = p.counts(now);
@@ -673,6 +697,36 @@ mod tests {
         let seen = p.seen.lock().unwrap();
         assert_eq!(seen.len(), MAX_BROWSERS);
         assert_eq!(seen.get("id0"), Some(&3), "one already held still counts");
+    }
+
+    #[test]
+    fn bots_are_told_apart_from_browsers() {
+        let bot = |agent: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::USER_AGENT, agent.parse().unwrap());
+            is_bot(&h)
+        };
+        assert!(is_bot(&HeaderMap::new()), "no name at all");
+        for agent in [
+            "",
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/140.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
+            "AdsBot-Google (+http://www.google.com/adsbot.html)",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36",
+            "facebookexternalhit/1.1",
+            "curl/8.9.1",
+            "python-requests/2.32",
+        ] {
+            assert!(bot(agent), "{agent}");
+        }
+        for agent in [
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+            "Mozilla/5.0 (Linux; Android 14; CUBOT KINGKONG STAR) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
+            "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+        ] {
+            assert!(!bot(agent), "{agent}");
+        }
     }
 
     #[test]

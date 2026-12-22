@@ -154,7 +154,7 @@
     if (!announced) void announcement();
   }
 
-  // ---- the graph: the most on screen at once in each five minutes, the last day.
+  // ---- the graph: the most online in each five minutes, the last day.
   const SVG = 'http://www.w3.org/2000/svg';
   const svg = (tag, attrs) => {
     const e = document.createElementNS(SVG, tag);
@@ -221,9 +221,9 @@
     const left = 30 / 700;
     const at = Date.now() - 86_400_000 + ((frac - left) / (1 - left)) * 86_400_000;
     const near = points.reduce((a, p) => (Math.abs(p[0] - at) < Math.abs(a[0] - at) ? p : a));
-    set('graph-tip', `${clock(near[0])}: ${n(near[1])} on screen at most`);
+    set('graph-tip', `${clock(near[0])}: ${n(near[1])} online at most`);
   });
-  $('graph').addEventListener('mouseleave', () => set('graph-tip', 'The most on screen at once in each five minutes, the last 24 hours.'));
+  $('graph').addEventListener('mouseleave', () => set('graph-tip', 'The most online in each five minutes, the last 24 hours.'));
 
   // ---- alert messages a day, per channel.
   function days(rows) {

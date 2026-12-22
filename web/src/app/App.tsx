@@ -278,7 +278,9 @@ function onKeyDown(e: KeyboardEvent): void {
   }
   if (panel.type !== 'watchlist' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
     e.preventDefault();
-    setPanelTimeframe(panel.id, stepTimeframe(timeframeOf(panel), e.key === 'ArrowLeft' ? -1 : 1, allTimeframes(doc.customTimeframes)));
+    // The favourites, as the chart's bar has them; every one where none is starred.
+    const list = doc.timeframes.length ? doc.timeframes : allTimeframes(doc.customTimeframes);
+    setPanelTimeframe(panel.id, stepTimeframe(timeframeOf(panel), e.key === 'ArrowLeft' ? -1 : 1, list));
     return;
   }
   // Letters only: typing a ticker opens the search with that letter already in it.

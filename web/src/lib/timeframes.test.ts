@@ -54,6 +54,19 @@ Deno.test('the arrow keys step through them all, and out of one taken away', () 
   assertEquals(stepTimeframe('45m', -1), '30m');
 });
 
+Deno.test('through the favourites alone, never the wrong way from one outside them', () => {
+  const list = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'];
+  assertEquals(stepTimeframe('4h', 1, list), '1d', 'past 6h and 12h');
+  assertEquals(stepTimeframe('1d', -1, list), '4h');
+  assertEquals(stepTimeframe('2h', 1, list), '4h');
+  assertEquals(stepTimeframe('2h', -1, list), '1h');
+  assertEquals(stepTimeframe('1w', 1, list), '1w');
+  assertEquals(stepTimeframe('1M', 1, list), '1M', 'nothing longer: stays');
+  assertEquals(stepTimeframe('1M', -1, list), '1w');
+  assertEquals(stepTimeframe('30s', -1, list), '30s');
+  assertEquals(stepTimeframe('30s', 1, list), '1m');
+});
+
 Deno.test('the built-in ones keep their spelling', () => {
   assertEquals(TIMEFRAMES.map((t) => t.label).join(' '), '1s 5s 15s 30s 1m 5m 15m 30m 1h 2h 4h 6h 12h D 2D 3D W 2W M 3M 6M 12M 1T 10T 100T 1000T 1R 10R 100R 1000R');
   assertEquals(TIMEFRAMES.filter((t) => !t.live).map((t) => t.value), ['2d', '3d', '2w', '3M', '6M', '12M']);

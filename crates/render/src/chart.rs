@@ -1141,33 +1141,25 @@ impl Chart {
                 ["pane", own] => study.group = if *own == "1" { Group::Formula((place % 8) as u8) } else { Group::Price },
                 ["plot", kind, color, width, style, offset, per_bar, title] => {
                     let Some(series) = take(n) else { return };
-                    let series = series.to_vec();
-                    let bar_rgba = if *per_bar == "1" {
+                    let colors = if *per_bar == "1" {
                         let Some(c) = take(n) else { return };
-                        Some(colours(c))
+                        Some(c)
                     } else {
                         None
                     };
                     // Moved by its offset: to the right runs on into the space ahead of the newest bar.
+                    // A place left empty is NaN: no value there, and no colour.
                     let shift = offset.trim_start_matches('-').parse::<usize>().unwrap_or(0).min(500);
                     let ahead = !offset.starts_with('-');
-                    let moved = |xs: Vec<Option<f64>>| -> Vec<Option<f64>> {
-                        if shift == 0 {
-                            xs
-                        } else if ahead {
-                            std::iter::repeat_n(None, shift).chain(xs).collect()
+                    let moved = |xs: &[f64]| -> Vec<f64> {
+                        let mut xs = xs.to_vec();
+                        xs.resize(xs.len() + shift, f64::NAN);
+                        if ahead {
+                            xs.rotate_right(shift);
                         } else {
-                            xs.into_iter().skip(shift).chain(std::iter::repeat_n(None, shift)).collect()
+                            xs.drain(..shift);
                         }
-                    };
-                    let moved_colours = |xs: Vec<u32>| -> Vec<u32> {
-                        if shift == 0 {
-                            xs
-                        } else if ahead {
-                            std::iter::repeat_n(0, shift).chain(xs).collect()
-                        } else {
-                            xs.into_iter().skip(shift).chain(std::iter::repeat_n(0, shift)).collect()
-                        }
+                        xs
                     };
                     let key = FORMULA_LINES[study.lines.len() % FORMULA_LINES.len()];
                     let style = small(style);
@@ -1175,7 +1167,7 @@ impl Chart {
                         key,
                         label: (*title).to_string(),
                         kind: if *kind == "histogram" { LineType::Histogram } else { LineType::Line },
-                        values: moved(series.iter().map(|v| (!v.is_nan()).then_some(*v)).collect()),
+                        values: moved(series).into_iter().map(|v| (!v.is_nan()).then_some(v)).collect(),
                         style: if style == 3 { LineStyle::Step } else { LineStyle::Solid },
                         pattern: match style {
                             1 => Pattern::Dashed,
@@ -1187,7 +1179,7 @@ impl Chart {
                         width: int(width) as f32 / 10.0,
                         badge: *kind == "line" && style != 4,
                         rgba: color.parse::<u32>().ok(),
-                        bar_rgba: bar_rgba.map(moved_colours),
+                        bar_rgba: colors.map(|c| colours(&moved(c))),
                         dots: style == 4,
                     };
                     study.lines.push(line);
@@ -2284,9 +2276,10 @@ impl Chart {
         let t = &self.theme;
         let given = study.art.as_ref().and_then(|a| a.candle_colors[..a.candle_colors.len().min(end)].iter().rev().find(|c| **c != 0)).map(|c| self.ink(*c));
         match study.candles[..study.candles.len().min(end)].iter().rev().flatten().next() {
-            Some(_) if given.is_some() => given.unwrap_or(t.study_up),
-            Some(b) if b[3] >= b[0] => self.styles.color(&study.id, "up", t.study_up),
-            Some(_) => self.styles.color(&study.id, "down", t.study_down),
+            Some(b) => given.unwrap_or_else(|| {
+                let (key, theirs) = if b[3] >= b[0] { ("up", t.study_up) } else { ("down", t.study_down) };
+                self.styles.color(&study.id, key, theirs)
+            }),
             None => self.shown_color(&study.id, line, index, li),
         }
     }
@@ -3822,25 +3815,19 @@ impl Chart {
         // The candles' colours, but one lost on the chart (white candles on white) a soft grey instead.
         let seen = |c: Color| if c.readable_on(t.background) == c { c } else if t.background.r as u16 + t.background.g as u16 + t.background.b as u16 > 384 { Color::hex(0xb2b5be) } else { Color::hex(0x5d606b) };
         let (up, down) = (self.styles.color(owner, "up", seen(t.bull)), self.styles.color(owner, "down", seen(t.bear)));
-        let given = |list: Option<&Vec<u32>>, i: usize| list.filter(|l| !l.is_empty()).map(|l| l.get(i).copied().unwrap_or(0));
-        let (ohlc, bodies, wicks, borders) = match art {
-            Some(a) => (a.ohlc, Some(&a.candle_colors), Some(&a.wick_colors), Some(&a.border_colors)),
-            None => (false, None, None, None),
-        };
+        let given = |list: fn(&tradoor_core::studies::FormulaArt) -> &Vec<u32>, i: usize| art.map(list).filter(|l| !l.is_empty()).map(|l| l.get(i).copied().unwrap_or(0));
+        let ohlc = art.is_some_and(|a| a.ohlc);
         // Most studies have no candles: an empty list must not be indexed at all.
         for (i, bar) in bars.iter().enumerate().take(i1.saturating_add(1)).skip(i0) {
             let Some([o, h, l, c]) = *bar else { continue };
             // A colour of na from the script: no candle on that bar.
-            let color = match given(bodies, i) {
+            let color = match given(|a| &a.candle_colors, i) {
                 Some(0) => continue,
                 Some(rgba) => self.ink(rgba),
                 None if c >= o => up,
                 None => down,
             };
-            let wick_color = match given(wicks, i) {
-                Some(rgba) => self.ink(rgba),
-                None => color,
-            };
+            let wick_color = given(|a| &a.wick_colors, i).map_or(color, |c| self.ink(c));
             let x = f.snap(self.time.x(i as f64) as f32);
             let (yh, yl, yo, yc) = (scale.y(h) as f32, scale.y(l) as f32, scale.y(o) as f32, scale.y(c) as f32);
             if ohlc {
@@ -3856,7 +3843,7 @@ impl Chart {
             }
             if body >= 2.0 {
                 f.crisp_rect(x - body / 2.0, top, body, (bottom - top).max(1.0 / f.dpr), color);
-                if let Some(rgba) = given(borders, i).filter(|c| *c != 0) {
+                if let Some(rgba) = given(|a| &a.border_colors, i).filter(|c| *c != 0) {
                     f.stroke_rect(x - body / 2.0, top, body, (bottom - top).max(1.0 / f.dpr), wick, self.ink(rgba));
                 }
             }
@@ -6219,6 +6206,21 @@ mod tests {
         c.set_formula("fx-tradoor.cvdaggregated", "CVD Aggregated", "pane\t1\nplot\tline\t-\t15\t0\t0\t0\tBinance\nplot\tline\t-\t15\t0\t0\t0\tTotal\n", &values, false);
         c.render(1_800_000_000_000);
         assert!(c.panes.iter().all(|p| !p.over) && c.panes.len() == stacked + 1);
+    }
+
+    #[test]
+    fn a_formulas_line_moved_either_way_takes_its_colours_along() {
+        let mut c = chart();
+        let n = c.candles().len();
+        let values: Vec<f64> = (0..n).map(|i| i as f64).chain((0..n).map(|i| 10.0 + i as f64)).collect();
+        c.set_formula("fx-k", "Mine", "pane\t1\nplot\tline\t-\t15\t0\t2\t1\tOn\n", &values, false);
+        let line = &c.formulas[0].lines[0];
+        assert_eq!((line.values.len(), &line.values[..3]), (n + 2, &[None, None, Some(0.0)][..]));
+        assert_eq!(line.bar_rgba.as_deref().map(|b| (b.len(), &b[..3])), Some((n + 2, &[0, 0, 10][..])));
+        c.set_formula("fx-k", "Mine", "pane\t1\nplot\tline\t-\t15\t0\t-2\t1\tBack\n", &values, false);
+        let line = &c.formulas[0].lines[0];
+        assert_eq!((line.values.len(), line.values[0], &line.values[n - 2..]), (n, Some(2.0), &[None, None][..]));
+        assert_eq!(line.bar_rgba.as_deref().map(|b| (b.len(), b[0], &b[n - 2..])), Some((n, 12, &[0, 0][..])));
     }
 
     #[test]

@@ -18,6 +18,8 @@ import { Icon } from '../lib/icons';
 import { setDraft, type DraftLine } from '../trade/chart-live';
 import { pickPrice, pricePick, setPricePick } from '../app/ui';
 import { unread } from '../trade/price-text';
+import { OrderBoxes } from '../trade/OrderBoxes';
+import { boxStop, boxWorth, limitFill, type OrderBox } from '../trade/order-boxes';
 import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { catalog } from '../lib/api';
@@ -396,7 +398,38 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     if (!(n > 0) || !(px > 0)) return setAmount('');
     setAmount(to === 'coin' ? String(Math.floor((n / px) * 10 ** dec() + 1e-9) / 10 ** dec()) : String(Math.round(n * px * 100) / 100));
   };
+  /** The saved order in the ticket (trade/OrderBoxes): its size filled in, its stop set by the side pressed. A size
+   *  put in by hand lets it go, its stop with it. */
+  const [box, setBox] = createSignal<OrderBox | null>(null);
+  const pickBox = (b: OrderBox | null) => {
+    const worth = b ? boxWorth(b, state()?.value ?? 0) : 0;
+    setBox(b);
+    setUnit('usd');
+    setAmount(worth > 0 ? String(Math.floor(worth * 100) / 100) : '');
+    // The stop is the box's from here; one typed after it is the ticket's own again.
+    if (b) setSl('');
+  };
+  // Another coin, another account, or the account's value come at last: the same box, sized again.
+  // A memo, as the account's state is new many times a second: only a change of these sizes it, or a stop typed
+  // in would be wiped by the next tick.
+  const boxFor = createMemo(() => `${coin()}|${a().id}|${(state()?.value ?? 0) > 0}`);
+  createEffect(on(boxFor, () => box() && pickBox(box()), { defer: true }));
+  /** The box's stop is the order's: not where the ticket only reduces, or has a stop typed in. */
+  const boxed = () => (algo() || reduce() || (exitsOn() && sl().trim()) ? null : box());
+  /** Where an order of this side would fill, for its stop to be measured from. */
+  const entryOf = (buy: boolean) => {
+    const best = (buy ? book()?.ask : book()?.bid) ?? 0;
+    if (kind() === 'market') return (buy ? estimate()?.buy?.avg : estimate()?.sell?.avg) ?? best;
+    if (kind() === 'stop') return Number(stopLimit() ? limitPx() : trigger()) || 0;
+    return Number(limitPx()) > 0 ? limitFill(buy, Number(limitPx()), best) : 0;
+  };
+  const boxSl = (buy: boolean) => {
+    const b = boxed();
+    const at = entryOf(buy);
+    return b && at > 0 ? Number(boxStop(b, buy, at).toFixed(info()?.pxDecimals ?? 4)) : 0;
+  };
   const share = (f: number) => {
+    setBox(null);
     const px = refPrice();
     const top = topWorth();
     if (!(top > 0) || !(px > 0)) return;
@@ -448,6 +481,11 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       const at = (px: number, sign: string) => (sz > 0 && entry > 0 ? ` ${sign}${usd(Math.abs(px - entry) * sz)} (${sign}${((Math.abs(px - entry) / entry) * 100).toFixed(2)}%)` : '');
       if (exitsOn() && !reduce() && Number(tp()) > 0) lines.push({ price: Number(tp()), label: `TP${at(Number(tp()), '+')}`, tone: 'tp', field: 'tp' });
       if (exitsOn() && !reduce() && Number(sl()) > 0) lines.push({ price: Number(sl()), label: `SL${at(Number(sl()), '−')}`, tone: 'sl', field: 'sl' });
+      // A saved order's stop, on the side a resting limit is for: under the price a buy, over it a sell.
+      if (k === 'limit' && boxed() && entry > 0 && mid() > 0) {
+        const px = boxSl(entry < mid());
+        if (px > 0) lines.push({ price: px, label: `SL${at(px, '−')}`, tone: 'sl' });
+      }
     }
     setDraft(`ticket:${props.panel.id}`, c ? { account: a(), coin: c, lines, move: (f, p) => ({ limit: setLimitPx, trigger: setTrigger, tp: setTp, sl: setSl } as Record<string, (v: string) => void>)[f]?.(fixPx(p)) } : null);
   });
@@ -483,6 +521,9 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     if (kind() === 'stop' && !(Number(trigger()) > 0)) return setLast({ ok: false, text: `${tl('Trigger')}: ${trigger().trim() ? why : tl('Enter a price')}` });
     // A take profit or stop that cannot be read stops the order: it never goes out without the one asked for.
     if (exitsOn() && !reduce() && (unread(tp()) || unread(sl()))) return setLast({ ok: false, text: `${unread(tp()) ? 'TP' : 'SL'}: ${tl('Not a price: write it as 44500.5')}` });
+    // A saved order goes with its stop or not at all.
+    const stopAt = boxSl(buy);
+    if (boxed() && !(stopAt > 0 && stopAt < entryOf(buy) === buy)) return setLast({ ok: false, text: tl("The saved order's stop has no price yet") });
     const k: Kind = kind() === 'stop' ? (stopLimit() ? 'stopLimit' : 'stop') : kind();
     const req: Omit<OrderRequest, 'guards'> = {
       coin: c,
@@ -495,6 +536,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       reduceOnly: reduce(),
       ...(exitsOn() && !reduce() && Number(tp()) > 0 ? { tp: Number(tp()) } : {}),
       ...(exitsOn() && !reduce() && Number(sl()) > 0 ? { sl: Number(sl()) } : {}),
+      ...(boxed() ? { sl: stopAt } : {}),
     };
     const wrapped = held({ coin: c, buy, size: sz, reduceOnly: reduce() }, { kind: 'order', req });
     if (typeof wrapped === 'string') return setLast({ ok: false, text: wrapped });
@@ -632,14 +674,14 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         </Show>
         <label class="om-field">
           <span>{unit() === 'usd' ? tl('Order value') : tl('Qty')}</span>
-          <input class="om-input num" inputmode="decimal" placeholder="0" value={amount()} onInput={(e) => setAmount(e.currentTarget.value)} />
+          <input class="om-input num" inputmode="decimal" placeholder="0" value={amount()} onInput={(e) => (setBox(null), setAmount(e.currentTarget.value))} />
           <select value={unit()} onChange={(e) => switchUnit(e.currentTarget.value as Unit)}>
             <option value="usd">USD</option>
             <option value="coin">{coin()}</option>
           </select>
         </label>
         {/* Half the slider, half what the size comes to: always there, so nothing moves in as the size is set. */}
-        <div class="om-sizing">
+        <div class="om-sizing" classList={{ boxed: !algo() }}>
           <Slider value={shareNow()} set={share} disabled={!(state()?.withdrawable ?? 0)} marks always tip="Of the margin available, times the leverage: drag, click, or the mouse wheel (Shift 5%)" />
           <dl class="om-sized num">
             <dt>{tl('Qty')}</dt>
@@ -657,6 +699,9 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
             </dt>
             <dd class="om-liq">{liqText(false)}</dd>
           </dl>
+          <Show when={!algo()}>
+            <OrderBoxes picked={box()} pick={pickBox} account={state()?.value ?? 0} top={topWorth()} stopOff={!!box() && !boxed()} />
+          </Show>
         </div>
         <Show when={estimate()}>
           {(e) => (
@@ -730,10 +775,12 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
           fallback={
             <div class="om-sides">
               <button class="om-buy" disabled={busy() || watching() || locked()} onClick={() => void send(true)}>
-                {tl('Buy / Long')}
+                <span>{tl('Buy / Long')}</span>
+                <Show when={boxSl(true)}>{(x) => <small class="num">SL {price(x())}</small>}</Show>
               </button>
               <button class="om-sell" disabled={busy() || watching() || locked()} onClick={() => void send(false)}>
-                {tl('Sell / Short')}
+                <span>{tl('Sell / Short')}</span>
+                <Show when={boxSl(false)}>{(x) => <small class="num">SL {price(x())}</small>}</Show>
               </button>
             </div>
           }

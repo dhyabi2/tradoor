@@ -101,6 +101,38 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 /* The size: the slider in one half, what it comes to in the other, label beside value. */
 .om-sizing { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 12px; }
 .om-sizing .om-slide { min-width: 0; margin: 16px 10px 0 8px; }
+/* With the saved orders: four columns, the slider over the first two and what the size comes to beside it. The
+   first boxes go under the slider, and the rest four to a line under both, so ten are three short lines. */
+.om-sizing.boxed { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: auto auto; align-items: end; gap: 5px; }
+.om-sizing.boxed > .om-slide { grid-column: 1 / 3; align-self: start; margin-right: 14px; }
+.om-sizing.boxed > .om-sized { grid-column: 3 / 5; grid-row: 1 / 3; align-self: stretch; align-content: space-between; gap: 6px; padding: 8px 7px; }
+.om-sizing.boxed > .om-boxes { display: contents; }
+/* The Scale tab's: only to pick from, over its fields. */
+.om-boxes.pick { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+.om-boxes button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 32px; padding: 0 2px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); white-space: nowrap; transition: border-color .12s, background .12s; -webkit-touch-callout: none; }
+.om-boxes button:hover { border-color: var(--muted); }
+.om-boxes b { color: var(--text); font-size: .6875rem; font-weight: 600; text-box: trim-both cap alphabetic; }
+.om-boxes span { font-size: .625rem; text-box: trim-both cap alphabetic; }
+.om-boxes button.on { border-color: var(--primary); background: color-mix(in oklab, var(--surface-2), var(--primary) 14%); }
+.om-boxes button.on b { color: var(--primary); }
+.om-boxes button.edit { border-style: dashed; border-color: var(--warn); }
+.om-boxes .add { border-style: dashed; background: none; }
+.om-boxes .add b { color: var(--muted); }
+.om-boxes .add:only-child { grid-column: 1 / 3; }
+.om-box-more { grid-column: 1 / -1; min-width: 0; }
+.om-box-said { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 3px 4px 3px 8px; border-left: 2px solid var(--primary); background: var(--surface-2); color: var(--muted); line-height: 1.35; }
+.om-box-said.warn { border-color: var(--warn); color: var(--warn); }
+.om-box-more .tb, .om-ticket .om-box-more .tb:not(:has(> svg)) { display: inline-flex; flex: none; align-items: center; height: 22px; padding: 0 8px; }
+.om-box-said .tb { margin-left: auto; }
+.om-box-more button > span { text-box: trim-both cap alphabetic; }
+.om-box-form { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); background: var(--surface-2); }
+.om-box-form .om-input { background: var(--surface); }
+.om-box-form p { margin: 0; line-height: 1.4; }
+.om-box-seg { display: grid; grid-template-columns: 1fr 1fr; }
+.om-box-seg button { display: inline-flex; align-items: center; justify-content: center; height: 24px; border: 1px solid var(--border); color: var(--muted); }
+.om-box-seg button.on { border-color: var(--muted); background: var(--surface-3); color: var(--text); }
+.om-box-acts { display: flex; align-items: center; gap: 6px; }
+.om-box-save { display: inline-flex; align-items: center; height: 24px; padding: 0 14px; background: var(--primary); color: var(--bg); font-weight: 700; }
 .om-sized { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; margin: 0; padding: 8px 9px; border: 1px solid var(--border); }
 .om-sized dt { color: var(--muted); white-space: nowrap; text-box: trim-both cap alphabetic; }
 .om-sized dd { margin: 0; text-align: right; color: var(--text); white-space: nowrap; text-box: trim-both cap alphabetic; }
@@ -124,6 +156,11 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-exits { display: flex; flex-direction: column; gap: 5px; }
 .om-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .om-buy, .om-sell { height: 32px; font-weight: 700; font-size: .75rem; background: var(--fill); }
+/* With a saved order in the ticket, each side says where its stop would go. */
+.om-sides > button { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; }
+.om-sides > button > * { text-box: trim-both cap alphabetic; }
+.om-sides small { font-size: .625rem; font-weight: 600; }
+.om-sides:has(small) > button { height: 38px; }
 .om-buy { --fill: var(--bull); }
 .om-sell { --fill: var(--bear); }
 .om-buy:disabled, .om-sell:disabled { opacity: 0.4; }
@@ -218,6 +255,15 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
   .om-kinds:has(> :nth-child(5)) button { padding: 8px 0; }
   .om-kinds:has(> :nth-child(5)) button:nth-child(4n + 1) { border-left: 0; }
   .om-kinds:has(> :nth-child(5)) button:nth-child(n + 5) { border-top: 1px solid var(--border); }
+}
+/* Half of a phone's ticket is just too little for a price of six figures, and half of a narrow one for the box at all. */
+@container (max-width: 400px) {
+  .om-sizing.boxed > .om-sized { font-size: .625rem; }
+}
+@container (max-width: 300px) {
+  .om-sizing.boxed { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .om-sizing.boxed > :is(.om-slide, .om-sized), .om-boxes .add:only-child { grid-column: 1 / -1; grid-row: auto; }
+  .om-boxes.pick { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .om-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: center; }
 .om-two .om-field > span:first-child { flex-basis: 38px; }
@@ -699,6 +745,8 @@ a.om-wallet { text-decoration: none; }
   .om-kinds button { flex: 0 0 auto; padding: 11px 13px; font-size: .75rem; }
   .om-ticket .om-sides { position: sticky; bottom: -8px; z-index: 2; margin: 0 -8px -8px; padding: 8px; border-top: 1px solid var(--border); background: var(--surface); }
   .om-sides > button { min-height: 44px; font-size: .8125rem; }
+  .om-boxes button { height: 36px; }
+  .om-box-more .tb, .om-ticket .om-box-more .tb:not(:has(> svg)), .om-box-seg button, .om-box-save { height: 32px; }
   :is(.om-ticket, .om-dlg) :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) { font-size: 16px; }
 
   .om-positions, .om-orders { display: block; }

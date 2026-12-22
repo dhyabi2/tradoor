@@ -328,6 +328,8 @@ export interface WorkspaceDoc {
   ownTimeframes: true;
   /** By indicator kind, the inputs and styles one starts with when added; read through lib/study-defaults. */
   studyDefaults: Record<string, unknown>;
+  /** The order ticket's saved orders; read through trade/order-boxes. */
+  orderBoxes: unknown[];
   /**
    * The reader's desktops, each a layout of its own, the first's mirrored in
    * `root` and `panels` as stored. In the page the one on screen lives in
@@ -471,6 +473,7 @@ export function defaultWorkspace(): WorkspaceDoc {
     sync: { symbol: false, interval: false, crosshair: false, time: false },
     ownTimeframes: true,
     studyDefaults: {},
+    orderBoxes: [],
     desktops: [],
     desktopsAt: 0,
   };
@@ -691,7 +694,7 @@ export function validate(raw: unknown): WorkspaceDoc | null {
   const timeframes = Array.isArray(raw.timeframes) ? allTimeframes(customTimeframes).filter((tf) => (raw.timeframes as unknown[]).includes(tf)) : [...FAVORITE_TIMEFRAMES];
   const on = (key: keyof SyncState): boolean => isObj(raw.sync) && raw.sync[key] === true;
   const sync = { symbol: on('symbol'), interval: on('interval'), crosshair: on('crosshair'), time: on('time') };
-  return { v: 1, name: str(raw.name, '').slice(0, 120) || 'Default', savedAt: Number.isFinite(savedAt) ? savedAt : 0, root, panels, links, theme, timeframes, customTimeframes, sync, ownTimeframes: true, studyDefaults: isObj(raw.studyDefaults) ? raw.studyDefaults : {}, desktops, desktopsAt: Number.isFinite(Number(raw.desktopsAt)) ? Number(raw.desktopsAt) : 0 };
+  return { v: 1, name: str(raw.name, '').slice(0, 120) || 'Default', savedAt: Number.isFinite(savedAt) ? savedAt : 0, root, panels, links, theme, timeframes, customTimeframes, sync, ownTimeframes: true, studyDefaults: isObj(raw.studyDefaults) ? raw.studyDefaults : {}, orderBoxes: Array.isArray(raw.orderBoxes) ? raw.orderBoxes : [], desktops, desktopsAt: Number.isFinite(Number(raw.desktopsAt)) ? Number(raw.desktopsAt) : 0 };
 }
 
 // ---------------------------------------------------------------- the tree

@@ -23,6 +23,7 @@ import { toast } from '../lib/toasts';
 import { setDraft, type DraftLine } from './chart-live';
 import { cancel, guardsFor, order, trade } from './client';
 import { coins, pct, price, usd } from './format';
+import { BoxPicks } from './OrderBoxes';
 import { amountForRisk, fromPicks, fromPrice, ladder, stopFee, totalWorth, type Ladder, type LadderSpec, type Rounding } from './ladder';
 import { isExit, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OpenOrder, type OrderRequest } from './protocol';
 import { WheelNum } from './WheelNum';
@@ -548,6 +549,11 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
         </div>
       </Show>
 
+      {/* The ticket's saved orders, in this tab's own fields: its size or its risk, and its stop. */}
+      <BoxPicks
+        picked={(b) => stopOn() && stopPct() === b.sl && byRisk() === (b.by === 'risk') && (byRisk() ? riskPct() : amount()) === b.amount}
+        pick={(b) => (setStopOn(true), setStopPct(b.sl), setByRisk(b.by === 'risk'), b.by === 'risk' ? setRiskPct(b.amount) : setAmount(b.amount))}
+      />
       <div class="om-sc-grid" onMouseEnter={() => mode() === 'price' && !shown() && setShown('both')}>
         <Show when={!byRisk()} fallback={<WheelNum label="Risk" tip="What the stop loses once every order has filled, as a share of the account" value={riskPct()} set={setRiskPct} step={0.1} min={0.05} max={20} digits={2} unit="%" slide={{ min: 0.1, max: 5 }} />}>
           <WheelNum label="Order value" tip="All the ladder's orders together; the slider runs to the margin available times the leverage" unit="$" value={amount()} set={setAmount} step={100} min={10} max={10_000_000} digits={0} slide={{ min: 10, max: sizeTop(), marks: true }} />

@@ -1,4 +1,5 @@
 /** The price scale's own menu, on a right-click over it: reset, auto, upside down, which side, regular or logarithmic. */
+import { keyLabel } from '../lib/keys';
 import { tl } from '../lib/i18n';
 import type { ChartPanelState } from '../workspace/model';
 
@@ -20,7 +21,7 @@ export default function ScaleMenu(props: { panel: ChartPanelState; auto: boolean
         }}
       >
         {tl('Reset price scale')}
-        <span class="dim">Alt+R</span>
+        <span class="dim">{keyLabel('reset')}</span>
       </button>
       <hr />
       <button classList={{ cur: props.auto }} onClick={fit}>
@@ -29,7 +30,7 @@ export default function ScaleMenu(props: { panel: ChartPanelState; auto: boolean
       </button>
       <button classList={{ cur: !!props.panel.invert }} onClick={() => pick({ invert: !props.panel.invert })}>
         {tl('Invert scale')}
-        <span class="dim">{props.panel.invert ? '✓ ' : ''}Alt+I</span>
+        <span class="dim">{props.panel.invert ? '✓ ' : ''}{keyLabel('invert')}</span>
       </button>
       <hr />
       <button onClick={() => pick({ axisLeft: !props.panel.axisLeft || undefined })}>{props.panel.axisLeft ? tl('Move scale to right') : tl('Move scale to left')}</button>

@@ -1,7 +1,8 @@
 /// <reference lib="deno.ns" />
 /** Moving panels: onto a group, beside it, and among a strip's tabs. */
 import { assertEquals } from 'jsr:@std/assert@1';
-import { defaultWorkspace, movePanel, newPanel, panelTimeframe, tabsOf, validate, type ChartPanelState, type FlowPanelState, type LayoutNode, type WorkspaceDoc } from './model.ts';
+import { addDocked, dockPanel, undock } from './dock.ts';
+import { defaultWorkspace, inDock, movePanel, newPanel, panelTimeframe, removePanel, shares, tabsOf, validate, type ChartPanelState, type FlowPanelState, type LayoutNode, type SplitNode, type WatchlistPanelState, type WorkspaceDoc } from './model.ts';
 
 const types = (doc: WorkspaceDoc, n: LayoutNode): string => (n.kind === 'tabs' ? `[${n.panels.map((p) => doc.panels[p]!.type).join(',')}]` : `${n.dir}(${n.children.map((c) => types(doc, c)).join(' ')})`);
 const idOf = (doc: WorkspaceDoc, type: string) => Object.values(doc.panels).find((p) => p.type === type)!.id;
@@ -108,4 +109,53 @@ Deno.test('a ratio in a watchlist is there after a reload', () => {
   Object.assign(doc.panels[id]!, { markets: [...markets, 'nowhere'] });
   const list = validate(JSON.parse(JSON.stringify(doc)))!.panels[id]!;
   assertEquals(list.type === 'watchlist' && list.markets, markets);
+});
+
+Deno.test('a group in the dock keeps its place and share, and comes back with a stored layout', () => {
+  const doc = defaultWorkspace();
+  const before = types(doc, doc.root);
+  const group = tabsOf(doc.root, idOf(doc, 'watchlist'))!;
+  group.dock = [300, 500];
+  const root = doc.root as SplitNode;
+  assertEquals(shares(root.children[1] as SplitNode), [0, 1], 'what is left fills the column');
+  const back = validate(JSON.parse(JSON.stringify(doc)))!;
+  const held = tabsOf(back.root, group.panels[0]!)!;
+  assertEquals(held.dock, [300, 500]);
+  undock(back, held.id);
+  assertEquals(types(back, back.root), before);
+});
+
+Deno.test('one tab into the dock leaves its group the room it had', () => {
+  const doc = defaultWorkspace();
+  const group = tabsOf(doc.root, idOf(doc, 'watchlist'))!;
+  assertEquals(dockPanel(doc, idOf(doc, 'alerts')), true);
+  assertEquals(tabsOf(doc.root, idOf(doc, 'alerts'))!.dock !== undefined, true);
+  assertEquals(group.dock, undefined);
+  const near = (a: number[], b: number[]) => a.forEach((v, i) => assertEquals(Math.abs(v - b[i]!) < 1e-9, true, `${a} is not ${b}`));
+  near(shares(doc.root as SplitNode).filter((s) => s > 0), [0.8, 0.2]);
+  addDocked(doc, newPanel('tape'));
+  near(shares(doc.root as SplitNode).filter((s) => s > 0), [0.8, 0.2]);
+});
+
+Deno.test('a layout always shows something: the last group closed brings one out of the dock', () => {
+  const doc = defaultWorkspace();
+  for (const type of ['tpo', 'values', 'watchlist', 'liquidations']) {
+    const id = type === 'tpo' ? Object.values(doc.panels).find((p) => p.type === 'chart' && p.tpo)!.id : idOf(doc, type);
+    tabsOf(doc.root, id)!.dock = [300, 300];
+  }
+  const chart = Object.values(doc.panels).find((p) => p.type === 'chart' && !p.tpo)!.id;
+  assertEquals(dockPanel(doc, chart), false, 'the last on show stays');
+  removePanel(doc, chart);
+  assertEquals(inDock(doc.root), false);
+});
+
+Deno.test('a watchlist keeps the columns chosen, in their order, and an old one the usual', () => {
+  const cols = (saved: unknown) => {
+    const doc = defaultWorkspace();
+    const id = idOf(doc, 'watchlist');
+    const back = validate(JSON.parse(JSON.stringify({ ...doc, panels: { ...doc.panels, [id]: { ...doc.panels[id], cols: saved } } })))!;
+    return (back.panels[id] as WatchlistPanelState).cols;
+  };
+  assertEquals(cols(['pct', 'chg', 'last', 'junk']), ['last', 'chg', 'pct']);
+  assertEquals(cols(undefined), undefined);
 });

@@ -48,6 +48,7 @@ import { NAKED_TIP, serializeTpo, TPO_PRESET_TIPS, TPO_PRESETS, tpoPreset, tpoVa
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { publishStudies } from '../lib/chart-studies';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
+import { keyLabel } from '../lib/keys';
 import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { collapseFills } from '../lib/fill-marks';
@@ -345,6 +346,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** The drawing whose settings dialog is open. */
   const [editing, setEditing] = createSignal<number | null>(null);
   /** The chart's menu, the TPO profile it was opened on, if any, and the bar with no footprint it may fill. */
+  let menuBox: HTMLDivElement | undefined;
   const [menu, setMenu] = createSignal<{ x: number; y: number; tpo?: TpoHover; fill?: number; axis?: boolean } | null>(null);
   /** The profile menu's prices, folded out. */
   const [tpoPrices, setTpoPrices] = createSignal(false);
@@ -1100,6 +1102,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       clearDrawings: () => void clearDrawings(),
       clearedCount: () => cleared().length,
       restoreCleared: () => void restoreCleared(),
+      indicatorCount: () => layers().length + studyCount(),
+      clearIndicators,
       id,
       drawings,
       selectDrawing: setSelected,
@@ -1849,6 +1853,19 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     if (studyEditing()?.id === layer) setStudyEditing(null);
   };
 
+  /** Every indicator and layer off this chart, put back as they were from the notice. */
+  const clearIndicators = () => {
+    const n = layers().length + studyCount();
+    if (n === 0) return;
+    const { studies, hidden, removed, studyStyles } = props.panel;
+    const was = { studies, hidden, removed, studyStyles: JSON.parse(JSON.stringify(studyStyles)) as typeof studyStyles };
+    batch(() => {
+      for (const layer of layers()) removeLayer(layer.id);
+      for (const study of splitList(studies)) removeStudy(study);
+    });
+    toast({ tone: 'info', title: tlf('{0} indicators removed from this chart', n), body: tl('Tap here to bring them back'), action: () => patchPanel(id, was) }, 8_000);
+  };
+
   const editStudy = (study: string) => setStudyEditing({ panelId: id, id: study });
 
   /** The built-in layers with a row in the legend. */
@@ -2577,6 +2594,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               const profile = tpoShown() ? (legend()?.tpo ?? undefined) : undefined;
               const fill = fillable();
               setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - (profile ? 300 : fill === undefined ? 120 : 150))), tpo: profile, fill });
+              // Whole on the chart, however many rows it has.
+              if (menuBox) menuBox.style.top = `${Math.max(0, Math.min(p.y, box.clientHeight - menuBox.offsetHeight - (profile ? 100 : 0)))}px`;
             });
           }}
         >
@@ -2992,7 +3011,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           </Show>
           <Show when={menu()}>
             {(m) => (
-              <div class="menu" style={{ left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+              <div ref={menuBox} class="menu" classList={{ ctx: !m().axis }} style={{ left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
                 <Show when={m().axis}>
                   <ScaleMenu
                     panel={props.panel}
@@ -3065,16 +3084,19 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                   </button>
                   <hr />
                 </Show>
+                {/* How the chart is viewed, its price axis, what to put on it, its fills: what is on has a tick. */}
                 <button
                   onClick={() => {
                     send({ t: 'resetView', id: sid });
                     setMenu(null);
                   }}
                 >
-                  {tl('Reset chart view')}<span class="dim">Alt+R</span>
+                  <Icon name="reset" size={13} />
+                  <span>{tl('Reset chart view')}</span>
+                  <span class="dim">{keyLabel('reset')}</span>
                 </button>
                 <button
-                  data-tip="A double-click on the time axis goes back to it"
+                  data-tip="The zoom and offset as they are now; a double-click on the time axis goes back to them"
                   disabled={!parseView(props.panel[VIEW_FIELD[viewKind()]])}
                   onClick={() => {
                     keepViewDefault(viewKind(), props.panel[VIEW_FIELD[viewKind()]] ?? null);
@@ -3082,7 +3104,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                     setMenu(null);
                   }}
                 >
-                  {tl('Set zoom and offset as default')}
+                  <Icon name="pin" size={13} />
+                  <span>{tl('Save this view as default')}</span>
                 </button>
                 <Show when={viewDefaults()[viewKind()]}>
                   <button
@@ -3091,9 +3114,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                       setMenu(null);
                     }}
                   >
-                    {tl('Clear default view')}
+                    <Icon name="close" size={13} />
+                    <span>{tl('Clear default view')}</span>
                   </button>
                 </Show>
+                <hr />
                 <Show when={!autoScale()}>
                   <button
                     onClick={() => {
@@ -3101,59 +3126,44 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                       setMenu(null);
                     }}
                   >
-                    {tl('Auto-scale price')}<span class="dim">{tl('follow the bars')}</span>
+                    <Icon name="pricerange" size={13} />
+                    <span>{tl('Auto-scale price')}</span>
                   </button>
                 </Show>
                 <button
+                  role="menuitemcheckbox"
+                  aria-checked={!!props.panel.log}
                   onClick={() => {
                     patchPanel(id, { log: !props.panel.log });
                     setMenu(null);
                   }}
                 >
-                  {props.panel.log ? tl('Linear price scale') : tl('Logarithmic price scale')}
+                  <Icon name="check" size={13} />
+                  <span>{tl('Logarithmic price scale')}</span>
                 </button>
                 {/* Scrolled back, the outlined values on the axis of the last bar on screen; the live ones stay filled. Kept with the theme, on every chart. */}
                 <button
+                  role="menuitemcheckbox"
+                  aria-checked={doc.theme.edgeValues !== '0'}
+                  data-tip="Scrolled back: the values of the last bar on screen, outlined on the axis"
                   onClick={() => {
                     setThemeValue('edgeValues', doc.theme.edgeValues === '0' ? null : '0');
                     setMenu(null);
                   }}
                 >
-                  {doc.theme.edgeValues === '0' ? tl('Show last visible values') : tl('Hide last visible values')}<span class="dim">{tl('outlined on the axis')}</span>
+                  <Icon name="check" size={13} />
+                  <span>{tl('Show last visible values')}</span>
                 </button>
+                <hr />
                 <button
                   onClick={() => {
                     setMenu(null);
                     setOverlay({ kind: 'indicators', panelId: id });
                   }}
                 >
-                  {tl('Add indicator…')}
+                  <Icon name="indicators" size={13} />
+                  <span>{tl('Add indicator…')}</span>
                 </button>
-                <Show when={Object.values(doc.panels).some((p) => p.type === 'trade') || (liveShapes()[liveKey()] ?? []).some((d) => d.style.fill)}>
-                  <hr />
-                  {/* With a Trade panel open, or fills on this chart: the fills (arrows, B S boxes) shown or not on the charts. */}
-                  <button
-                    onClick={() => {
-                      setChartPrefs({ noFills: !chartPrefs().noFills });
-                      setMenu(null);
-                    }}
-                  >
-                    {chartPrefs().noFills ? tl('Show fills') : tl('Hide fills')}<span class="dim">{tl('arrows and boxes')}</span>
-                  </button>
-                  {/* Fills on this chart: each its own mark up its bar, or one mark a bar and a side with their count. */}
-                  <Show when={!chartPrefs().noFills && (liveShapes()[liveKey()] ?? []).some((d) => d.style.fill)}>
-                    <button
-                      onClick={() => {
-                        setChartPrefs({ stackFills: !chartPrefs().stackFills });
-                        setMenu(null);
-                      }}
-                    >
-                      {chartPrefs().stackFills ? tl('One mark per candle') : tl('Stack every fill')}
-                      <span class="dim">{chartPrefs().stackFills ? tl('fills on a candle as one, with their count') : tl('each fill its own mark, up its candle')}</span>
-                    </button>
-                  </Show>
-                </Show>
-                <hr />
                 <button
                   disabled={offline() !== null}
                   onClick={() => {
@@ -3161,7 +3171,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                     setTool('horizontal');
                   }}
                 >
-                  {tl('Draw a level')}<span class="dim">{tl('tool')}</span>
+                  <Icon name="horizontal" size={13} />
+                  <span>{tl('Draw a level')}</span>
                 </button>
                 <Show when={copied()}>
                   <button
@@ -3171,8 +3182,40 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                       pasteDrawing();
                     }}
                   >
-                    {tl('Paste drawing')}<span class="dim">Ctrl+V</span>
+                    <Icon name="clipboard" size={13} />
+                    <span>{tl('Paste drawing')}</span>
+                    <span class="dim">Ctrl+V</span>
                   </button>
+                </Show>
+                <Show when={Object.values(doc.panels).some((p) => p.type === 'trade') || (liveShapes()[liveKey()] ?? []).some((d) => d.style.fill)}>
+                  <hr />
+                  {/* With a Trade panel open, or fills on this chart: the fills (arrows, B S boxes) shown or not on the charts. */}
+                  <button
+                    role="menuitemcheckbox"
+                    aria-checked={!chartPrefs().noFills}
+                    onClick={() => {
+                      setChartPrefs({ noFills: !chartPrefs().noFills });
+                      setMenu(null);
+                    }}
+                  >
+                    <Icon name="check" size={13} />
+                    <span>{tl('Show fills')}</span>
+                  </button>
+                  {/* Fills on this chart: each its own mark up its bar, or one mark a bar and a side with their count. */}
+                  <Show when={!chartPrefs().noFills && (liveShapes()[liveKey()] ?? []).some((d) => d.style.fill)}>
+                    <button
+                      role="menuitemcheckbox"
+                      aria-checked={!!chartPrefs().stackFills}
+                      data-tip="On: each fill has its own mark. Off: one mark per candle, with the count"
+                      onClick={() => {
+                        setChartPrefs({ stackFills: !chartPrefs().stackFills });
+                        setMenu(null);
+                      }}
+                    >
+                      <Icon name="check" size={13} />
+                      <span>{tl('Stack every fill')}</span>
+                    </button>
+                  </Show>
                 </Show>
                 <hr />
                 <button
@@ -3181,7 +3224,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                     setOverlay({ kind: 'settings' });
                   }}
                 >
-                  {tl('Settings')}
+                  <Icon name="settings" size={13} />
+                  <span>{tl('Settings')}</span>
                 </button>
                 </Show>
               </div>

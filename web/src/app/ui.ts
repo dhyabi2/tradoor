@@ -52,6 +52,9 @@ export interface ChartController {
   /** Drawings Clear took off this market in the last day, kept in this browser, and putting them back. */
   clearedCount(): number;
   restoreCleared(): void;
+  /** The indicators and built-in layers in the chart's legend, and taking them all off it. */
+  indicatorCount(): number;
+  clearIndicators(): void;
   /** The chart's id, and its drawings for the layers panel: each one shown,
    *  restyled (hidden, grouped), copied or deleted from there. */
   id: string;
@@ -129,24 +132,6 @@ export type { MagnetMode };
 /** Up and Down in a panel with a list of its own to walk, by the panel's id: true when it took the key. */
 export const panelSteps = new Map<string, (step: number) => boolean>();
 
-/** Alt + the key arms a drawing tool on the chart in use. Alt+R resets the
- *  chart's view and Alt+I turns its price scale upside down (App.tsx).
- *  By `KeyboardEvent.code`: on a Mac, Alt changes the letter `key` reports. */
-export const TOOL_KEYS: Record<string, string> = {
-  KeyT: 'trendline',
-  KeyH: 'horizontal',
-  KeyV: 'vertical',
-  KeyX: 'cross',
-  KeyJ: 'ray',
-  KeyC: 'channel',
-  KeyF: 'fib',
-  KeyN: 'text',
-  KeyM: 'measure',
-  KeyL: 'long',
-  KeyS: 'short',
-  KeyB: 'brush',
-  KeyP: 'path',
-};
 /** A phone, where the workspace is one chart and a menu (Layout's MobileShell).
  *  Set by the layout, read by the chart, whose toolbar carries the button. */
 export const [mobile, setMobile] = createSignal(false);
@@ -159,11 +144,6 @@ export const [trainingOpen, setTrainingOpen] = createSignal(false);
 export const TRAINING_CHART = 'training-chart';
 /** The workspace is under one of them: unseen, its charts stop drawing and its panels are not laid out. */
 export const covered = (): boolean => journalOpen() || trainingOpen();
-
-/** Alt + this key turns the magnet through off, weak and strong. */
-export const MAGNET_KEY = 'KeyG';
-/** Alt + this key copies a picture of the chart; with shift, saves the file. */
-export const CAPTURE_KEY = 'KeyK';
 
 /** The drawing magnet, one setting for every chart, remembered by this browser. */
 const MAGNETS: readonly MagnetMode[] = ['off', 'weak', 'strong'];

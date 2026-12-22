@@ -1,0 +1,14 @@
+/* Settings, Shortcuts. */
+.sk-top { display: flex; gap: 8px; }
+.sk-top .btn { display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 5px 10px; border: 1px solid var(--border); color: var(--muted); font-size: .6875rem; }
+.sk-top .btn:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); }
+.sk-top .btn:disabled { opacity: 0.45; cursor: default; }
+.sk-row { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.sk-what { flex: 1; min-width: 0; color: var(--text); line-height: 1.4; }
+.sk-what em { display: block; color: var(--warn); font-style: normal; }
+.sk-key { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 104px; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--text); font-size: .6875rem; }
+.sk-key > span, .sk-top .btn > span { text-box: trim-both cap alphabetic; }
+.sk-key.none { color: var(--dim); }
+button.sk-key:hover, .sk-key.on { border-color: var(--primary); color: var(--primary); }
+.sk-back { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; color: var(--dim); }
+.sk-back:hover { color: var(--primary); }

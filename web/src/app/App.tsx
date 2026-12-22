@@ -3,7 +3,8 @@
  * Keyboard shortcuts go to the focused panel.
  */
 import { Brand } from '../components/Brand';
-import { drawFavs, FavBar, favsOnChart } from '../panels/DrawingRail';
+import { actionAt, keyFor, keyLabel } from '../lib/keys';
+import { drawFavs, FavBar, favsOnChart, hideRail, railHidden } from '../panels/DrawingRail';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { onOldBlack } from '../lib/old-black';
 import { lazy } from '../lib/lazy';
@@ -32,7 +33,7 @@ import { AnnouncementBar } from '../components/AnnouncementBar';
 import { devUnread, online, tellPresence } from '../lib/presence';
 import { Layout, panelTitle } from '../workspace/Layout';
 import { ChartPanel } from '../panels/ChartPanel';
-import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
+import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, shares, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type LayoutNode, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
 import {
   desktopKey,
   detached,
@@ -54,7 +55,7 @@ import {
   toggleMaximized,
   update,
 } from '../workspace/store';
-import { CAPTURE_KEY, chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, MAGNET_KEY, mobile, mobileMenu, overlay, panelSteps, ready, setJournalOpen, setOverlay, setTrainingOpen, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
+import { chartControllers, closeOverlay, covered, cycleMagnet, isTypingTarget, journalOpen, mobile, mobileMenu, overlay, panelSteps, ready, setJournalOpen, setOverlay, setTrainingOpen, TRAINING_CHART, trainingOpen } from './ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
@@ -110,7 +111,7 @@ function commands(): Command[] {
     list.push(
       { group: 'Chart', label: 'Add indicator…', run: () => setOverlay({ kind: 'indicators', panelId: chart.id }) },
       { group: 'Chart', label: chart.log ? 'Linear price scale' : 'Logarithmic price scale', run: () => patchPanel(chart.id, { log: !chart.log }) },
-      { group: 'Chart', label: chart.invert ? 'Price scale the right way up' : 'Invert price scale', hint: 'Alt+I', run: () => patchPanel(chart.id, { invert: !chart.invert }) },
+      { group: 'Chart', label: chart.invert ? 'Price scale the right way up' : 'Invert price scale', hint: keyLabel('invert'), run: () => patchPanel(chart.id, { invert: !chart.invert }) },
       { group: 'Chart', label: 'Reset chart view', run: () => chartControllers.get(chart.id)?.resetView() },
       { group: 'Chart', label: 'Show all loaded history', run: () => chartControllers.get(chart.id)?.showRange(null) },
       { group: 'Chart style', label: 'Candles', run: () => patchPanel(chart.id, { tpo: '' }) },
@@ -132,6 +133,7 @@ function commands(): Command[] {
   list.push(
     { group: 'App', label: 'Settings and colours…', run: () => setOverlay({ kind: 'settings' }) },
     { group: 'App', label: 'Frost Script — write an indicator of your own', run: () => setEditing({ panelId: targetChart()?.id }) },
+    { group: 'App', label: railHidden() ? 'Show drawing tools' : 'Hide drawing tools', hint: keyLabel('rail'), run: () => hideRail(!railHidden()) },
     { group: 'App', label: 'Keyboard shortcuts', hint: '?', run: () => setOverlay({ kind: 'help' }) },
     { group: 'App', label: 'Support tradoor', run: () => setOverlay({ kind: 'referrals' }) },
     {
@@ -179,51 +181,27 @@ function onKeyDown(e: KeyboardEvent): void {
   }
   // Alt + a digit: that desktop.
   if (!training && !overlay() && !isTypingTarget(e.target) && desktopKey(e)) return;
-  // Alt + a letter: a drawing tool on the chart in use, or the magnet.
-  if (e.altKey && !e.ctrlKey && !e.metaKey && !overlay() && !isTypingTarget(e.target)) {
-    // The physical key; some input sources report only the letter.
-    const code = e.code || (/^[a-z]$/i.test(e.key) ? `Key${e.key.toUpperCase()}` : '');
-    if (code === MAGNET_KEY) {
-      e.preventDefault();
-      cycleMagnet();
-      return;
-    }
-    const kind = TOOL_KEYS[code];
+  // The keys of Settings, Shortcuts: a drawing tool on the chart in use, or one of the page's own.
+  const action = overlay() || isTypingTarget(e.target) ? undefined : actionAt(e);
+  if (action) {
     const focus = focusedPanel();
-    const control = inUse(focus?.type === 'chart' ? focus : targetChart());
-    // The chart in use alone, and back; with one thing on screen there is nothing to fill.
-    if (code === 'Enter' || code === 'NumpadEnter') {
-      const chart = focus?.type === 'chart' ? focus : targetChart();
-      if (chart && !mobile() && doc.root.kind === 'split') {
-        e.preventDefault();
-        toggleMaximized(chart.id);
-      }
-      return;
-    }
-    // The chart in use back to its last bars, every axis autoscaling.
-    if (code === 'KeyR' && control) {
+    const chart = focus?.type === 'chart' ? focus : targetChart();
+    const control = inUse(chart);
+    const does: Record<string, false | undefined | null | (() => void)> = {
+      magnet: cycleMagnet,
+      rail: !mobile() && (() => hideRail(!railHidden())),
+      // The chart in use alone, and back; with one thing on screen there is nothing to fill.
+      alone: chart && !mobile() && doc.root.kind === 'split' && (() => toggleMaximized(chart.id)),
+      // The chart in use back to its last bars, every axis autoscaling.
+      reset: control && (() => control.resetView()),
+      invert: chart && (() => patchPanel(chart.id, { invert: !chart.invert })),
+      // A picture of the chart in use: shift saves the file instead of copying.
+      picture: control && (() => control.capture(e.shiftKey && !keyFor('picture').includes('shift'))),
+    };
+    const run = action in does ? does[action] : control && (() => control.tool(action));
+    if (run) {
       e.preventDefault();
-      control.resetView();
-      return;
-    }
-    // The chart in use upside down, and back.
-    if (code === 'KeyI') {
-      const chart = focus?.type === 'chart' ? focus : targetChart();
-      if (chart) {
-        e.preventDefault();
-        patchPanel(chart.id, { invert: !chart.invert });
-      }
-      return;
-    }
-    // A picture of the chart in use: shift saves the file instead of copying.
-    if (code === CAPTURE_KEY && control) {
-      e.preventDefault();
-      control.capture(e.shiftKey);
-      return;
-    }
-    if (kind && control) {
-      e.preventDefault();
-      control.tool(kind);
+      run();
       return;
     }
   }
@@ -432,8 +410,10 @@ function LayoutIcon() {
     const walk = (n: LayoutNode, x: number, y: number, w: number, h: number) => {
       if (n.kind === 'tabs') return void out.push([x, y, w, h, doc.panels[n.active]?.type === 'chart']);
       let at = 0;
+      const of = shares(n);
       n.children.forEach((child, i) => {
-        const size = n.sizes[i] ?? 0;
+        const size = of[i]!;
+        if (!size) return;
         if (n.dir === 'row') walk(child, x + at * w, y, size * w, h);
         else walk(child, x, y + at * h, w, size * h);
         at += size;

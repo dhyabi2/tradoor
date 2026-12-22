@@ -20,6 +20,7 @@
  * buy $500` puts a line on a key; `repeat 3 every 10s <line>` does it again.
  * The coin, when not typed, is the focused panel's.
  */
+import { actionOf } from '../lib/keys';
 import { readJson, writePref } from '../lib/prefs';
 import { TIMEFRAMES, type AccountRef, type AlgoSpec, type BoundsAction, type Condition, type Guards, type MarketInfo, type OpenOrder, type OrderRequest, type Position, type Tif, type Timeframe } from './protocol';
 
@@ -193,7 +194,8 @@ function readOne(raw: string, ctx: Ctx): Read {
     }
     const key = normalKey(name);
     if (!key) return { error: `${nameRaw}: a key is like alt+1, ctrl+shift+b or f2` };
-    if (TAKEN[key]) return { error: `${key} is taken: ${TAKEN[key]}` };
+    const taken = TAKEN[key] ?? (actionOf(key.replace(/(^|\+)([a-z])$/, (_, p, c) => `${p}Key${c.toUpperCase()}`).replace(/(^|\+)(\d)$/, '$1Digit$2').replace(/enter$/, 'Enter').replace(/f(\d+)$/, 'F$1')) && 'a shortcut in Settings');
+    if (taken) return { error: `${key} is taken: ${taken}` };
     return { actions: [{ kind: 'bind', key, text: rest!.trim() }], label: `${key} runs “${rest!.trim()}”` };
   }
   const unbind = /^unbind\s+(\S+)$/i.exec(raw.trim());
@@ -501,10 +503,6 @@ export function describeCondition(c: Condition): string {
 
 /** tradoor's own keys, which a binding may not take. */
 const TAKEN: Record<string, string> = {
-  ...Object.fromEntries(['t', 'h', 'j', 'r', 'c', 'f', 'n', 'm', 'l', 's', 'b', 'p'].map((c) => [`alt+${c}`, 'a drawing tool'])),
-  'alt+g': 'the magnet',
-  'alt+k': 'the chart picture',
-  'alt+enter': 'the chart alone',
   'ctrl+z': 'undo',
   'ctrl+y': 'redo',
   'ctrl+shift+z': 'redo',

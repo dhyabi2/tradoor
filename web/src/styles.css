@@ -323,6 +323,16 @@ button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap
 .menu .tf-add .why { flex-basis: 100%; color: var(--warn); font-size: 11px; }
 /* A finger needs more than a mouse: the timeframes and their stars, larger to touch. */
 @media (pointer: coarse) { .menu .group button { padding: 7px 8px; } .menu .group .tf-pick button.num { padding-right: 3px; } .menu .group button.fav { padding: 7px 9px 7px 3px; } }
+/* The chart's own menu: an icon before each, or the tick of what is on. */
+.menu.ctx { max-height: 100%; padding: 4px 0; overflow-y: auto; }
+.menu.ctx > button { justify-content: flex-start; gap: 8px; padding: 6px 10px; line-height: 14px; }
+.menu.ctx > hr { margin: 4px 0; }
+.menu.ctx > button > svg { flex: none; color: var(--muted); }
+.menu.ctx > button:hover > svg, .menu.ctx > button[aria-checked] > svg { color: var(--primary); }
+.menu.ctx > button[aria-checked='false'] > svg { visibility: hidden; }
+.menu.ctx > button:disabled > svg { color: var(--dim); }
+.menu.ctx > button:not(:has(> svg)) { padding-left: 31px; }
+.menu.ctx > button > :is(.dim, .num) { margin-left: auto; padding-left: 12px; color: var(--muted); }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 2px 0; }
 .backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px 16px; background: color-mix(in oklab, var(--bg) 82%, transparent); }
 .dialog { display: flex; flex-direction: column; width: 100%; max-width: 780px; max-height: 80vh; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 16px 48px #000c; }
@@ -683,11 +693,15 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .rail-show svg { flex: none; transform: rotate(-90deg); }
 /* The one rail several charts share, at the workspace's left edge. */
 .workspace > .rail, .workspace > .rail-show { border: 1px solid var(--border); margin-right: 3px; }
+.rail.right, .rail-show.right { order: 1; border-right: 0; border-left: 1px solid var(--border); }
+.rail-show.right svg { transform: rotate(90deg); }
+.workspace > .rail.right, .workspace > .rail-show.right { border: 1px solid var(--border); margin: 0 0 0 3px; }
 .rail .count { font-size: .6875rem; color: var(--dim); }
 /* A group of tools: its button, and on its corner a mark that opens the group's list. */
 .rail .rgroup { position: relative; flex: none; }
-.rail .rgroup .rmore { position: absolute; right: -3px; bottom: -1px; width: 10px; height: 10px; padding: 0; background: none; }
-.rail .rgroup .rmore::after { content: ''; position: absolute; right: 3px; bottom: 3px; border-style: solid; border-width: 0 0 4px 4px; border-color: transparent transparent var(--dim) transparent; }
+/* Pressed well past the small corner it draws: out to the rail's edge and up to the icon. */
+.rail .rgroup .rmore { position: absolute; right: -4px; bottom: -2px; width: 17px; height: 17px; padding: 0; background: none; }
+.rail .rgroup .rmore::after { content: ''; position: absolute; right: 4px; bottom: 4px; border-style: solid; border-width: 0 0 4px 4px; border-color: transparent transparent var(--dim) transparent; }
 .rail .rgroup .rmore:hover::after, .rail .rgroup .rmore.open::after { border-bottom-color: var(--primary); }
 .rail .rgroup .rmore:hover { background: none; }
 .menu.rflyout { position: fixed; z-index: 60; min-width: 220px; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); padding: 4px 0; overflow-y: auto; }
@@ -695,6 +709,9 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .rflyout button { justify-content: flex-start; gap: 10px; padding: 6px 12px; font-size: .75rem; }
 .rflyout button svg { flex: none; width: 18px; height: 18px; }
 .rflyout button .grow { flex: 1; }
+/* A row fills its list: the rail's own buttons are 30 px squares. */
+.rail .rflyout > button { justify-content: flex-start; width: 100%; }
+.rail .rflyout > button:not(:disabled):not(:hover):not(.cur) { color: var(--text); }
 .rflyout kbd { color: var(--dim); font-size: .625rem; }
 .rflyout .rrow { display: flex; align-items: center; }
 .rflyout .rrow > button:first-child { flex: 1; width: auto; min-width: 0; }
@@ -867,8 +884,13 @@ input.box:focus { border-color: var(--primary); outline: 0; }
   .ec-cols, .ec-row { grid-template-columns: 40px minmax(0, 1fr) 62px; }
   .ec-f { display: none; }
 }
-.wl-head, .wl-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 54px 50px; gap: 6px; align-items: center; padding: 2px 8px; font-size: .6875rem; }
+.wl-head, .wl-row { display: flex; gap: 6px; align-items: center; padding: 2px 8px; font-size: .6875rem; }
 .wl-head { flex: none; color: var(--dim); border-bottom: 1px solid var(--border); }
+.wl .sym { flex: 1; min-width: 0; }
+.wl .last { flex: 0 0 72px; }
+.wl .chg { flex: 0 0 64px; }
+.wl .pct { flex: 0 0 54px; }
+.wl .vol { flex: 0 0 50px; }
 .wl-list { position: relative; }
 .wl-row { position: relative; cursor: pointer; user-select: none; }
 .wl-row:hover { background: var(--surface-2); }
@@ -894,16 +916,19 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .wl-flags { display: flex; gap: 6px; padding: 6px 8px; }
 .menu .wl-flags button.swatch { width: 14px; height: 14px; padding: 0; border-radius: 50%; background: var(--flag); outline-offset: 2px; }
 .menu .wl-flags button.swatch:hover, .menu .wl-flags button.swatch.on { outline: 2px solid var(--flag); background: var(--flag); }
-@container (max-width: 290px) { .wl-head, .wl-row { grid-template-columns: minmax(0, 1fr) 72px 54px; } .wl .vol { display: none; } }
+/* Too narrow for all of them: the volume goes first, then what kind of market it is, then the change in price. */
+@container (max-width: 360px) { .wl:has(.wl-head > .chg) :is(.vol, .kind) { display: none; } .wl .chg { flex-basis: 54px; } .wl:has(.wl-head > .chg) .sym { gap: 4px; } }
+@container (max-width: 290px) { .wl .vol { display: none; } }
+@container (max-width: 270px) { .wl:has(.wl-head > .pct) .chg { display: none; } }
 @container (max-width: 250px) { .wl-row .kind { display: none; } }
-@container (max-width: 180px) { .wl-head, .wl-row { grid-template-columns: minmax(0, 1fr) 72px; } .wl .chg { display: none; } }
+@container (max-width: 180px) { .wl:has(.wl-head > .last) :is(.chg, .pct) { display: none; } }
 .wl-row .x:hover { color: var(--bear); }
 /* The last price glows the way it moved, eased in and slowly out, in the theme's own up and
    down colours. Each glow is a layer of its own colour whose opacity alone moves: the browser
    fades that on its compositor, where a fading background was a style and a paint every frame
    for each row, and a busy list never stopped. Plain (no fade) is the list's choice, its menu. */
 .wl-row .num { transition: opacity .4s; }
-.wl-row .last { position: relative; isolation: isolate; margin: 0 -4px; padding: 0 4px; }
+.wl-row .last { position: relative; isolation: isolate; flex-basis: 80px; margin: 0 -4px; padding: 0 4px; }
 .wl-row .last::before, .wl-row .last::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 2px; opacity: 0; transition: opacity .9s ease-out; }
 .wl-row .last::before { background: color-mix(in oklab, var(--bull) 20%, transparent); }
 .wl-row .last::after { background: color-mix(in oklab, var(--bear) 24%, transparent); }

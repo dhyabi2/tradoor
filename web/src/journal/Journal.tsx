@@ -22,7 +22,7 @@ import { VenueTag } from '../lib/exchanges';
 import { Icon } from '../lib/icons';
 import { isMarket, symbolOf, venueLabel } from '../lib/markets';
 import { activate, tabsOf, type ChartPanelState } from '../workspace/model';
-import { doc, focusPanel, marketOf, setPanelMarket, setPanelTimeframe, targetChart, update } from '../workspace/store';
+import { doc, focusPanel, marketOf, setPanelMarket, setPanelTimeframe, targetChart, update, onShow } from '../workspace/store';
 import { smoothPath } from './curve';
 import { frameFor, marketOf as marketOfTrades, summaryOf, tradePicture } from './picture';
 import { cents, coinsFor, figures, figuresOf, fits, lossPerCoin, marginFor, type DrawnLeg } from './legs';
@@ -93,7 +93,7 @@ export function Journal() {
     const used = targetChart();
     if (used && !used.tpo) return used;
     const charts = Object.values(doc.panels).filter((p): p is ChartPanelState => p.type === 'chart' && !p.tpo);
-    return charts.find((p) => tabsOf(doc.root, p.id)?.active === p.id) ?? charts[0] ?? used;
+    return charts.find(onShow) ?? charts[0] ?? used;
   };
   const showOnChart = (list: Trade[]) => {
     const chart = candleChart();

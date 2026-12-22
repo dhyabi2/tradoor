@@ -21,7 +21,7 @@ import { formatPrice, priceDecimals } from './format';
 import { readJson, readPref, writePref } from './prefs';
 import { toast } from './toasts';
 import { activate, addPanel, newPanel, tabsOf } from '../workspace/model';
-import { doc, setPanelMarket, targetChart, update } from '../workspace/store';
+import { doc, setPanelMarket, targetChart, update, setDockOpen } from '../workspace/store';
 
 interface State {
   alerts: Alert[];
@@ -209,6 +209,7 @@ export function showAlertsPanel(): void {
     const panel = Object.values(d.panels).find((p) => p.type === 'alerts');
     const tabs = panel && tabsOf(d.root, panel.id);
     if (panel && tabs) activate(d, tabs.id, panel.id);
+    if (tabs?.dock) setDockOpen(tabs.id);
   });
 }
 

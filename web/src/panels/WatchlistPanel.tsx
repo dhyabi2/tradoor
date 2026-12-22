@@ -4,6 +4,7 @@
  * reorders itself — knowing where each symbol sits is the point of a fixed
  * column — but it can be split into sections, flagged and dragged into order.
  *
+ * Which columns it shows is the reader's (the gear, or a right-click on their names).
  * Change and volume are the current daily candle's: since 00:00 UTC, not a
  * rolling 24 hours, which is what exchange tickers report.
  *
@@ -23,7 +24,7 @@ import { formatPct, formatVolume, marketPrice, priceDecimals, roughDecimals } fr
 import { Icon } from '../lib/icons';
 import { ExchangeLogo, exchangeOfVenue, kindLabel } from '../lib/exchanges';
 import { isRatio, parseMarket, ratioLegs, symbolOf, venueLabel } from '../lib/markets';
-import { blockOf, FLAG_COLORS, FLAGS, freshName, isSection, move, SECTION_NAME_MAX, sectionEnd, sectionName, sectionStops, visible } from '../lib/watchlist';
+import { blockOf, DEFAULT_WL_COLS, FLAG_COLORS, FLAGS, freshName, isSection, move, SECTION_NAME_MAX, sectionEnd, sectionName, sectionStops, visible, WL_COLS, type WlCol } from '../lib/watchlist';
 import type { WatchlistPanelState } from '../workspace/model';
 import { doc, marketOf, patchPanel, setLinkMarket, setPanelMarket, targetChart, timeframeOf } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
@@ -48,6 +49,13 @@ interface Drag {
   lineY: number;
 }
 
+const COL: Record<WlCol, { label: string; name: string; tip?: string }> = {
+  last: { label: 'Last', name: 'Last price' },
+  chg: { label: 'Chg', name: 'Price change', tip: "Change in price since the day's open, 00:00 UTC" },
+  pct: { label: 'Chg%', name: 'Change %', tip: "Change since the day's open, 00:00 UTC" },
+  vol: { label: 'Vol', name: 'Volume', tip: 'Volume since 00:00 UTC, in the base coin' },
+};
+
 /** How long the pointer rests on a row before its market is fetched. */
 const HOVER_MS = 120;
 
@@ -64,9 +72,11 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   const [menu, setMenu] = createSignal<{ x: number; y: number; item: string | null } | null>(null);
   const [editing, setEditing] = createSignal<string | null>(null);
   const [drag, setDrag] = createSignal<Drag | null>(null);
+  const [colMenu, setColMenu] = createSignal<{ x: number; y: number } | null>(null);
   let list!: HTMLDivElement;
 
   useDismiss(menu, () => setMenu(null));
+  useDismiss(colMenu, () => setColMenu(null));
   catalog().then(setProducts, () => {});
 
   const items = () => props.panel.markets;
@@ -155,6 +165,20 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   };
 
   const changePct = (r: Row | undefined): number | null => (r?.day ? ((r.last - r.day.open) / r.day.open) * 100 : null);
+  const change = (r: Row | undefined): number | null => (r?.day ? r.last - r.day.open : null);
+  const cols = (): readonly WlCol[] => props.panel.cols ?? DEFAULT_WL_COLS;
+  const toggleCol = (c: WlCol) => patchPanel(id, { cols: WL_COLS.filter((x) => (x === c) !== cols().includes(x)) });
+  const openCols = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu(null);
+    setColMenu({ x: Math.max(4, Math.min(e.clientX, innerWidth - 210)), y: Math.min(e.clientY + 8, innerHeight - 140) });
+  };
+  /** A signed change in the market's own decimals. */
+  const formatChange = (market: string, r: Row | undefined): string => {
+    const v = change(r);
+    return v === null ? '—' : `${v > 0 ? '+' : ''}${marketPrice(market, v, digits(market, r!.last))}`;
+  };
   // A ratio's price is worked out: its own digits are a division's float tail.
   const digits = (market: string, last: number) => (isRatio(market) ? roughDecimals(last) : products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(last));
 
@@ -314,6 +338,9 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
         </span>
         <span class="dim">{markets().length}</span>
         <span class="spacer" />
+        <button class="iconbtn" classList={{ on: colMenu() !== null }} aria-label={tl('Columns')} data-tip="Columns" onPointerDown={(e) => colMenu() && e.stopPropagation()} onClick={(e) => (colMenu() ? setColMenu(null) : openCols(e))}>
+          <Icon name="settings" size={13} />
+        </button>
         <button class="iconbtn" data-tip="Add a section" onClick={() => addSection(null)}>
           <Icon name="section" size={13} />
         </button>
@@ -321,15 +348,15 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
           <Icon name="plus" size={13} />
         </button>
       </div>
-      <div class="wl-head">
-        <span>{tl('Symbol')}</span>
-        <span class="r">{tl('Last')}</span>
-        <span class="r chg" data-tip="Change since the day's open, 00:00 UTC">
-          {tl('Chg%')}
-        </span>
-        <span class="r vol" data-tip="Volume since 00:00 UTC, in the base coin">
-          {tl('Vol')}
-        </span>
+      <div class="wl-head" onContextMenu={openCols}>
+        <span class="sym">{tl('Symbol')}</span>
+        <For each={cols()}>
+          {(c) => (
+            <span class={`r ${c}`} data-tip={COL[c].tip}>
+              {tl(COL[c].label)}
+            </span>
+          )}
+        </For>
       </div>
       <div class="scroll wl-list" ref={list} onContextMenu={(e) => openMenu(e, null)}>
         <For each={shown()}>
@@ -390,15 +417,26 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
                   <span class="name">{symbolOf(item)}</span>
                   <span class="kind">{isRatio(item) ? 'RATIO' : kindLabel(item)}</span>
                 </span>
-                <span class="num r muted last" classList={{ stale: rows[item]?.stale, up: rows[item]?.move === 1, down: rows[item]?.move === -1 }}>
-                  {rows[item] ? marketPrice(item, rows[item]!.last, digits(item, rows[item]!.last)) : '—'}
-                </span>
-                <span class="num r chg" classList={{ stale: rows[item]?.stale, bull: (changePct(rows[item]) ?? 0) > 0, bear: (changePct(rows[item]) ?? 0) < 0, dim: changePct(rows[item]) === null }}>
-                  {formatPct(changePct(rows[item]))}
-                </span>
-                <span class="num r vol muted" classList={{ stale: rows[item]?.stale }}>
-                  {formatVolume(rows[item]?.day?.volume)}
-                </span>
+                <Show when={cols().includes('last')}>
+                  <span class="num r muted last" classList={{ stale: rows[item]?.stale, up: rows[item]?.move === 1, down: rows[item]?.move === -1 }}>
+                    {rows[item] ? marketPrice(item, rows[item]!.last, digits(item, rows[item]!.last)) : '—'}
+                  </span>
+                </Show>
+                <Show when={cols().includes('chg')}>
+                  <span class="num r chg" classList={{ stale: rows[item]?.stale, bull: (change(rows[item]) ?? 0) > 0, bear: (change(rows[item]) ?? 0) < 0, dim: change(rows[item]) === null }}>
+                    {formatChange(item, rows[item])}
+                  </span>
+                </Show>
+                <Show when={cols().includes('pct')}>
+                  <span class="num r pct" classList={{ stale: rows[item]?.stale, bull: (changePct(rows[item]) ?? 0) > 0, bear: (changePct(rows[item]) ?? 0) < 0, dim: changePct(rows[item]) === null }}>
+                    {formatPct(changePct(rows[item]))}
+                  </span>
+                </Show>
+                <Show when={cols().includes('vol')}>
+                  <span class="num r vol muted" classList={{ stale: rows[item]?.stale }}>
+                    {formatVolume(rows[item]?.day?.volume)}
+                  </span>
+                </Show>
                 <button
                   class="x"
                   data-tip="Remove from the watchlist"
@@ -424,6 +462,22 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
         {(d) => (
           <div class="wl-ghost" style={{ left: `${d().x + 12}px`, top: `${d().y - 10}px` }}>
             {tl(d().label)}
+          </div>
+        )}
+      </Show>
+      <Show when={colMenu()}>
+        {(m) => (
+          <div class="menu wl-menu" role="menu" style={{ position: 'fixed', left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+            <For each={WL_COLS}>
+              {(c) => (
+                <button role="menuitemcheckbox" aria-checked={cols().includes(c)} onClick={() => toggleCol(c)}>
+                  {tl(COL[c].name)}
+                  <Show when={cols().includes(c)}>
+                    <Icon name="check" size={12} />
+                  </Show>
+                </button>
+              )}
+            </For>
           </div>
         )}
       </Show>

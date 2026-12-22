@@ -108,6 +108,15 @@ export function behindMaximized(id: string): boolean {
   return m !== null && !tabsOf(doc.root, m)?.panels.includes(id);
 }
 
+/** The tab its group has open, in the layout rather than the dock. */
+export function onShow(p: Panel): boolean {
+  const tabs = tabsOf(doc.root, p.id);
+  return tabs?.active === p.id && !tabs.dock;
+}
+
+/** The docked group slid out over the layout, by its id (workspace/Dock). */
+export const [dockOpen, setDockOpen] = createSignal<string | null>(null);
+
 /** The chart a watchlist that is not linked should drive: the last one used. */
 export function targetChart(): ChartPanelState | null {
   const id = lastChart();
@@ -115,7 +124,7 @@ export function targetChart(): ChartPanelState | null {
   if (last?.type === 'chart') return last;
   const charts = Object.values(doc.panels).filter((p): p is ChartPanelState => p.type === 'chart');
   // Before one is used, the first on screen: a chart behind another tab has drawn nothing, not even a price.
-  return charts.find((p) => tabsOf(doc.root, p.id)?.active === p.id) ?? charts[0] ?? null;
+  return charts.find(onShow) ?? charts[0] ?? null;
 }
 
 export const marketOf = (p: Panel): string => (p.link ? doc.links[p.link].market : p.market);

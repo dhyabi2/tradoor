@@ -1,0 +1,46 @@
+/* The dock's rail: thin, the whole of its edge, flush with it. A panel kept open beside it takes `--dock-room` of the layout. */
+.workspace:has(> .dock.right:not(.empty)) { padding-right: calc(40px + var(--dock-room, 0px)); }
+.workspace:has(> .dock.left:not(.empty)) { padding-left: calc(40px + var(--dock-room, 0px)); }
+.workspace:has(> .dock.bottom:not(.empty)) { padding-bottom: calc(40px + var(--dock-room, 0px)); }
+.dock { position: absolute; z-index: 36; display: flex; align-items: center; gap: 4px; background: var(--surface); overflow: auto; scrollbar-width: none; }
+.dock.right, .dock.left { top: 0; bottom: 0; width: 37px; padding: 4px 0; flex-direction: column; }
+.dock.right { right: 0; border-left: 1px solid var(--border); }
+.dock.left { left: 0; border-right: 1px solid var(--border); }
+.dock.bottom { left: 0; right: 0; bottom: 0; height: 37px; padding: 0 4px; border-top: 1px solid var(--border); }
+.dock-group { display: flex; flex: none; flex-direction: inherit; gap: 2px; }
+.dock.bottom .dock-group { padding-right: 4px; border-right: 1px solid var(--border); }
+.dock:not(.bottom) .dock-group { padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.dock-item { position: relative; display: flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 5px; color: var(--muted); }
+.dock-item:hover, .dock-item.on { background: var(--surface-3); color: var(--text); }
+.dock-item.kept { color: var(--primary); }
+.dock-item:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
+.dock-add { color: var(--dim); }
+.dock-dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+/* A tab is being dragged: the rail says it can be let go here, wider when it was not there. */
+.dock.dropping { background: color-mix(in oklab, var(--primary) 10%, var(--surface)); border-color: var(--primary); }
+.dock.dropping .dock-add { color: var(--primary); }
+.dock.dropping.over { background: color-mix(in oklab, var(--primary) 30%, var(--surface)); }
+.dock.empty { justify-content: center; }
+.dock.empty:not(.bottom) { width: 52px; }
+.dock.empty.bottom { height: 52px; }
+.dock-fly { position: absolute; z-index: 35; display: flex; background: var(--surface); box-shadow: 0 0 30px #000a; animation: dock-out 0.13s ease-out; }
+.dock-fly.kept { box-shadow: none; }
+.dock-fly.right, .dock-fly.left { top: 3px; bottom: 3px; }
+.dock-fly.right { right: 40px; }
+.dock-fly.left { left: 40px; }
+.dock-fly.bottom { left: 3px; right: 3px; bottom: 40px; }
+/* Its inner edge is dragged to size it. */
+.dock-size { position: absolute; z-index: 6; touch-action: none; }
+.dock-size:hover { background: var(--primary); }
+.right > .dock-size, .left > .dock-size { top: 0; bottom: 0; width: 4px; cursor: col-resize; }
+.right > .dock-size { left: -2px; }
+.left > .dock-size { right: -2px; }
+.bottom > .dock-size { left: 0; right: 0; top: -2px; height: 4px; cursor: row-resize; }
+.dock-menu { position: fixed; z-index: 70; }
+.dock-menu button { justify-content: flex-start; gap: 8px; }
+.dock-menu button svg { flex: none; color: var(--muted); }
+.dock-icons { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 2px 6px 4px; }
+.dock-menu .dock-icons button { justify-content: center; width: auto; height: 28px; padding: 0; border-radius: 4px; }
+.dock-menu .dock-icons button:hover svg, .dock-menu .dock-icons button.cur svg { color: var(--primary); }
+@keyframes dock-out { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .dock-fly { animation: none; } }

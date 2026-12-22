@@ -9,7 +9,7 @@
 import { DEFAULT_MARKET, isChartMarket, VENUES, type Venue } from '../lib/markets';
 import { readStyles, type StudyStyles } from '../lib/study-style';
 import { parseView } from '../lib/chart-view';
-import { FLAGS, isSection, SECTION_NAME_MAX, sectionName } from '../lib/watchlist';
+import { FLAGS, isSection, readCols, SECTION_NAME_MAX, sectionName, type WlCol } from '../lib/watchlist';
 
 const isSectionItem = (v: unknown): v is string => typeof v === 'string' && isSection(v) && v.length > 1 && v.length <= SECTION_NAME_MAX + 1;
 import { allTimeframes, FAVORITE_TIMEFRAMES, isChartTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
@@ -74,6 +74,8 @@ interface PanelBase {
   link: LinkColor | null;
   market: string;
   timeframe: string;
+  /** Its icon in the dock, where changed. */
+  icon?: string;
 }
 
 export interface ChartPanelState extends PanelBase {
@@ -148,6 +150,8 @@ export interface WatchlistPanelState extends PanelBase {
   flags: Record<string, string>;
   /** False: the price's glow goes off at once rather than fading out. */
   fade?: boolean;
+  /** Columns shown after the symbol, where changed (lib/watchlist WL_COLS). */
+  cols?: WlCol[];
 }
 
 export interface ValuesPanelState extends PanelBase {
@@ -288,6 +292,8 @@ export interface TabsNode {
   id: string;
   panels: string[];
   active: string;
+  /** Collapsed to the dock (workspace/Dock): its place in the tree and its share kept, not shown there. Its width and height slid out. */
+  dock?: [number, number];
 }
 
 export type LayoutNode = SplitNode | TabsNode;
@@ -502,6 +508,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     timeframe: isChartTimeframe(raw.timeframe) ? raw.timeframe : DEFAULT_TIMEFRAME,
   });
   p.id = id;
+  if (typeof raw.icon === 'string' && /^[a-zA-Z]{1,20}$/.test(raw.icon)) p.icon = raw.icon;
   if (p.type === 'econ') p.scope = raw.scope === 'core' ? 'core' : 'all';
   if (p.type === 'chart') {
     p.studies = str(raw.studies, p.studies);
@@ -550,6 +557,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     if (typeof raw.tpoEdits === 'string' && raw.tpoEdits.length <= 4_000 && /^[0-9es=m;,-]*$/.test(raw.tpoEdits)) p.tpoEdits = raw.tpoEdits;
   } else if (p.type === 'watchlist') {
     if (Array.isArray(raw.markets)) p.markets = [...new Set(raw.markets.filter((m: unknown) => isChartMarket(m) || isSectionItem(m)))].slice(0, 200);
+    p.cols = readCols(raw.cols);
     const names = new Set(p.markets.filter(isSection).map(sectionName));
     if (Array.isArray(raw.collapsed)) p.collapsed = raw.collapsed.filter((n: unknown): n is string => typeof n === 'string' && names.has(n));
     if (isObj(raw.flags)) {
@@ -599,13 +607,15 @@ function readPanel(id: string, raw: unknown): Panel | null {
   return p;
 }
 
+const isDock = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((n) => n >= 100 && n <= 9_999);
+
 function readNode(raw: unknown, panels: Record<string, Panel>, placed: Set<string>): LayoutNode | null {
   if (!isObj(raw) || typeof raw.id !== 'string') return null;
   if (raw.kind === 'tabs') {
     const ids = Array.isArray(raw.panels) ? raw.panels.filter((p): p is string => typeof p === 'string' && p in panels && !placed.has(p)) : [];
     for (const id of ids) placed.add(id);
     if (ids.length === 0) return null;
-    return { kind: 'tabs', id: raw.id, panels: ids, active: typeof raw.active === 'string' && ids.includes(raw.active) ? raw.active : ids[0]! };
+    return { kind: 'tabs', id: raw.id, panels: ids, active: typeof raw.active === 'string' && ids.includes(raw.active) ? raw.active : ids[0]!, ...(isDock(raw.dock) ? { dock: raw.dock } : {}) };
   }
   if (raw.kind !== 'split' || !Array.isArray(raw.children)) return null;
   const rawSizes = Array.isArray(raw.sizes) ? raw.sizes : [];
@@ -632,6 +642,7 @@ function readLayout(rawRoot: unknown, rawPanels: unknown, taken: Set<string>): {
   const placed = new Set<string>();
   const root = readNode(rawRoot, panels, placed);
   if (!root) return null;
+  settle(root);
   for (const id of Object.keys(panels)) {
     if (placed.has(id)) taken.add(id);
     else delete panels[id];
@@ -731,6 +742,21 @@ export function normalize(node: LayoutNode): LayoutNode | null {
   return node;
 }
 
+/** Whether nothing of a node shows in the layout: every group in it is in the dock. */
+export const inDock = (node: LayoutNode): boolean => (node.kind === 'tabs' ? !!node.dock : node.children.every(inDock));
+
+/** Each child's share of a split, those in the dock given none. */
+export function shares(node: SplitNode, sizes: readonly number[] = node.sizes): number[] {
+  const out = node.children.map((c, i) => (inDock(c) ? 0 : (sizes[i] ?? 1)));
+  const total = out.reduce((a, b) => a + b, 0) || 1;
+  return out.map((s) => s / total);
+}
+
+/** A layout always shows something: with every group in the dock, the first comes back out. */
+function settle(root: LayoutNode): void {
+  if (inDock(root)) delete firstTabs(root).dock;
+}
+
 export function findNode(node: LayoutNode, id: string): LayoutNode | null {
   if (node.id === id) return node;
   if (node.kind === 'split') {
@@ -742,7 +768,7 @@ export function findNode(node: LayoutNode, id: string): LayoutNode | null {
   return null;
 }
 
-function findParent(node: LayoutNode, id: string): SplitNode | null {
+export function findParent(node: LayoutNode, id: string): SplitNode | null {
   if (node.kind !== 'split') return null;
   for (const child of node.children) {
     if (child.id === id) return node;
@@ -761,8 +787,9 @@ export function tabsOf(node: LayoutNode, panelId: string): TabsNode | null {
   return null;
 }
 
+/** The first group on show, or the first of all. */
 export function firstTabs(node: LayoutNode): TabsNode {
-  return node.kind === 'tabs' ? node : firstTabs(node.children[0]!);
+  return node.kind === 'tabs' ? node : firstTabs(node.children.find((c) => !inDock(c)) ?? node.children[0]!);
 }
 
 function insert(doc: WorkspaceDoc, panelId: string, targetId: string | null, zone: DropZone, at?: number): void {
@@ -802,6 +829,7 @@ export function removePanel(doc: WorkspaceDoc, panelId: string): void {
   delete doc.panels[panelId];
   const root = normalize(doc.root);
   if (root) {
+    settle(root);
     doc.root = root;
     return;
   }
@@ -832,6 +860,7 @@ export function movePanel(doc: WorkspaceDoc, panelId: string, targetId: string, 
   if (!root) return;
   doc.root = root;
   insert(doc, panelId, targetId, zone, at);
+  settle(doc.root);
 }
 
 export function activate(doc: WorkspaceDoc, tabsId: string, panelId: string): void {

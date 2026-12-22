@@ -43,7 +43,7 @@ import { Opening } from '../trade/Opening';
 import type { GuideKind } from '../trade/OrderGuide';
 import '../trade/trade.css';
 import { activate, addPanel, newPanel, tabsOf, type Panel, type TradePanelState } from '../workspace/model';
-import { doc, focusPanel, marketOf, setPanelMarket, update } from '../workspace/store';
+import { doc, focusPanel, marketOf, setPanelMarket, update, setDockOpen } from '../workspace/store';
 import { MarketButton } from './common';
 import { tl, tlf, tlx } from '../lib/i18n';
 
@@ -293,6 +293,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       update((d) => {
         const tabs = tabsOf(d.root, held.id);
         if (tabs) activate(d, tabs.id, held.id);
+        if (tabs?.dock) setDockOpen(tabs.id);
       });
       return focusPanel(held.id);
     }

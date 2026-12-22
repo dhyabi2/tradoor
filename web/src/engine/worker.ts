@@ -50,6 +50,10 @@ const WINDOW_MAX_BAR_MS = 15 * 60_000;
 const WINDOW_BARS = 6_000;
 /** How far the window widens each time the reader nears its oldest bar. */
 const WIDEN_BARS = 4_000;
+/** Bars back from now a new timeframe may open at, where the last was scrolled to: 138 days of minutes. */
+const MAX_STAY_BARS = 200_000;
+/** The same where every bar is asked of the exchange, a page at a time: three weeks of minutes. */
+const MAX_STAY_REST = 30_000;
 /** How near a replay's newest bar comes to the chart's right edge before the chart moves along with it. */
 const REPLAY_EDGE_BARS = 3;
 const WEEK_MS = 7 * 86_400_000;
@@ -213,9 +217,7 @@ const baseBars = (series: CandleSeries, tf: TfInfo, bars: number): number =>
   // A ratio is folded to the chart's bars already, and asks each side for its own.
   series.source === 'ratio'
     ? bars
-    : series.source === 'archive'
-      ? Math.min(MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / intervalMs(series.interval)))
-      : Math.min(intervalMs(series.interval) < tf.barMs ? MAX_FOLDED_BARS : MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / intervalMs(series.interval)));
+    : Math.min(series.source !== 'archive' && intervalMs(series.interval) < tf.barMs ? MAX_FOLDED_BARS : MAX_BASE_BARS, Math.ceil((bars * tf.barMs) / intervalMs(series.interval)));
 
 // The candles this browser keeps, read by a file of its own the first time a chart pages back.
 readKept(async (key, before, want, cols) => {
@@ -329,6 +331,8 @@ class Slot {
   private unviewed = false;
   /** The zoom and right offset the panel saved, for the first bars to open at. */
   private restore: [number, number] | null = null;
+  /** Scrolled back as its timeframe changed: when the last bar on screen closed, for the new bars to end there too. 0 at the newest. */
+  private stay = 0;
   /** The zoom and right offset last told the page, and the wait before telling it again. */
   private viewSent = '';
   /** What the chart draws, as the page last said: each kind keeps a view of its own. */
@@ -545,15 +549,20 @@ class Slot {
     const series = this.series;
     const want = Math.min(100_000, Math.max(0, Math.round(bars)));
     if (!series || want <= this.closed.time.length || want <= this.depth) return;
-    const gen = this.gen;
     this.depth = want;
     const tf = info(this.timeframe);
     if (Number.isFinite(this.window)) this.window = this.rest = Math.max(this.window, this.restWindow(tf));
+    await this.readOlder(series, () => series.ensure(baseBars(series, tf, want)), () => this.refold());
+  }
+
+  /** Older bars read by `ask`, the status told as it goes; `done` once they are in, unless the chart has moved on. */
+  private async readOlder(series: CandleSeries, ask: () => Promise<unknown>, done?: () => void): Promise<void> {
+    const gen = this.gen;
     this.setStatus({ loading: true });
     try {
-      await series.ensure(baseBars(series, tf, want));
+      await ask();
       if (gen !== this.gen) return;
-      this.refold();
+      done?.();
       this.setStatus({ loading: false, exhausted: series.exhausted });
     } catch (e) {
       if (gen === this.gen) this.setStatus({ loading: false, error: `older history: ${errorText(e)}` });
@@ -688,9 +697,7 @@ class Slot {
     let barMs = 0;
     try {
       barMs = info(this.timeframe).barMs;
-    } catch {
-      barMs = 0;
-    }
+    } catch {}
     this.openInterest.follow(ref ? coinOf(ref.symbol) : '', barMs, first, ref && barMs > 0 ? oiVenues(this.studies) : null);
     const url = liqQuery(this.studies, ref?.symbol ?? '');
     if (url === this.liqUrl) return;
@@ -833,6 +840,12 @@ class Slot {
 
   async load(market: string, timeframe: string, bars = CHART_BARS, force = false): Promise<void> {
     if (!force && market === this.market && timeframe === this.timeframe && bars === this.bars && !this.status.error) return;
+    // One still loading keeps the place the chart before it was at.
+    if (market !== this.market) this.stay = 0;
+    else if (this.candlesIn) {
+      const { time } = this.formulaBars!;
+      this.stay = (timeframe !== this.timeframe && time[Math.round(time.length + this.engine.right_room()) + 1]) || 0;
+    }
     this.detach();
     const gen = this.gen;
     this.reached = 0;
@@ -872,14 +885,20 @@ class Slot {
       const series = await openChartSeries(market, tf);
       if (gen !== this.gen) return;
       this.series = series;
-      this.cleanup.push(series.subscribe(() => this.refold()));
+      // Bars back to where it was scrolled, where they can be had; else it opens at the newest.
+      const ago = (Date.now() - this.stay) / tf.barMs;
+      if (ago > (series.source === 'archive' ? MAX_STAY_BARS : MAX_STAY_REST)) this.stay = 0;
+      this.cleanup.push(series.subscribe(() => this.stay || this.refold()));
       // The stream is asked for beside the history, and the forming bar from
       // REST with them, so both are in hand when the closed bars are drawn.
       const early = this.liveEarly(tf);
       if (early) this.startLive(gen, tf);
       this.seed(gen, tf);
       await series.ensure(baseBars(series, tf, bars) + this.replayBack(series));
+      // The first screen comes at once and the rest behind it: a place scrolled back to, and a screen before it, is waited for.
+      while (gen === this.gen && this.stay && !(series.cols.time[0]! < this.stay - 300 * tf.barMs) && (await series.older().catch(() => false)));
       if (gen !== this.gen) return;
+      if (this.stay) this.window = Math.max(this.window, ago + WIDEN_BARS);
       this.refold();
       this.reach();
       if (this.replayAt !== null) this.postReplay();
@@ -1011,11 +1030,15 @@ class Slot {
     this.refold();
   }
 
-  /** At the newest bars: at the saved zoom and offset when the panel kept one, else the usual opening. */
-  private openView(): void {
+  /** At the newest bars: at the saved zoom and offset when the panel kept one, else the usual opening. Scrolled back in another timeframe, it ends at the same moment, as far in, where the bars reach it. */
+  private openView(time: Float64Array): void {
     this.engine.reset_view();
+    const upTo = lowerBound(time, this.stay);
+    // The forming bar is one more, whether or not it is here yet.
+    if (upTo) this.restore = [this.engine.bar_spacing(), upTo - time.length - 1];
     if (this.restore) this.engine.set_view(...this.restore);
     this.restore = null;
+    this.stay = 0;
   }
 
   /** The panel's saved view for what it draws now: taken now if the bars are drawn, else held for them. A view settled before the change is the old kind's: dropped. */
@@ -1048,7 +1071,7 @@ class Slot {
 
   private pushCandles(): void {
     const all = this.replayAt === null ? this.closed : sliceCols(this.closed, 0, this.replayEnd());
-    const k = all.time.length > this.window ? sliceCols(all, all.time.length - this.window) : all;
+    const k = lastBars(all, this.window);
     this.engine.set_candles(k.time, k.open, k.high, k.low, k.close, k.volume, k.buy);
     if (this.fresh) {
       // A market of its own opens at its own last bars, not where the one
@@ -1056,12 +1079,12 @@ class Slot {
       // is loaded too: the message says so, under the forming bar.
       this.fresh = false;
       this.engine.set_loading(false);
-      this.unviewed = k.time.length === 0;
-      if (!this.unviewed) this.openView();
-    } else if (this.unviewed && k.time.length > 0) {
+      this.unviewed = true;
+    }
+    if (this.unviewed && k.time.length > 0) {
       // Seconds built from trades open with none: the view goes to the first that close.
       this.unviewed = false;
-      this.openView();
+      this.openView(k.time);
     }
     // A bar longer than a day opens before the week, month or year it sits in,
     // so key levels read the daily bars it was folded from where there are any.
@@ -1478,16 +1501,9 @@ class Slot {
       return;
     }
     const series = this.series;
-    const gen = this.gen;
     if (!series || series.exhausted) return;
     if (Number.isFinite(this.window)) this.window += WIDEN_BARS;
-    this.setStatus({ loading: true });
-    try {
-      await series.older();
-      if (gen === this.gen) this.setStatus({ loading: false, exhausted: series.exhausted });
-    } catch (e) {
-      if (gen === this.gen) this.setStatus({ loading: false, error: `older history: ${errorText(e)}` });
-    }
+    await this.readOlder(series, () => series.older());
   }
 
   /** The forming bar as trades last moved it, into the engine: before a picture, and from frames no oftener than LIVE_MS. */

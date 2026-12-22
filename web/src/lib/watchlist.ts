@@ -81,3 +81,11 @@ export function visible(items: readonly string[], collapsed: readonly string[]):
   });
   return out;
 }
+
+/** The columns after the symbol, in the order they stand; a list says which it shows. */
+export const WL_COLS = ['last', 'chg', 'pct', 'vol'] as const;
+export type WlCol = (typeof WL_COLS)[number];
+export const DEFAULT_WL_COLS: readonly WlCol[] = ['last', 'pct', 'vol'];
+
+/** The columns a stored list names, in their own order; none named, the usual ones. */
+export const readCols = (raw: unknown): WlCol[] | undefined => (Array.isArray(raw) ? WL_COLS.filter((c) => raw.includes(c)) : undefined);

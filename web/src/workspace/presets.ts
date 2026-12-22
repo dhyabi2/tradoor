@@ -157,7 +157,7 @@ export function applyLayout(doc: WorkspaceDoc, preset: LayoutPreset): void {
   keepWatchlists(doc, lists);
 }
 
-type List = Pick<WatchlistPanelState, 'markets' | 'collapsed' | 'flags'>;
+type List = Pick<WatchlistPanelState, 'markets' | 'collapsed' | 'flags' | 'cols'>;
 
 /** The watchlist panels, in the order the layout shows them. */
 function placedWatchlists(doc: WorkspaceDoc): WatchlistPanelState[] {
@@ -168,8 +168,8 @@ function placedWatchlists(doc: WorkspaceDoc): WatchlistPanelState[] {
   });
 }
 
-/** The watchlists' markets, sections, folds and flags, copied. */
-export const watchlists = (doc: WorkspaceDoc): List[] => placedWatchlists(doc).map((p) => ({ markets: [...p.markets], collapsed: [...p.collapsed], flags: { ...p.flags } }));
+/** The watchlists' markets, sections, folds, flags and columns, copied. */
+export const watchlists = (doc: WorkspaceDoc): List[] => placedWatchlists(doc).map((p) => ({ markets: [...p.markets], collapsed: [...p.collapsed], flags: { ...p.flags }, cols: p.cols && [...p.cols] }));
 
 /**
  * A reader's lists are theirs, not the layout's: whatever layout comes in —
@@ -179,6 +179,6 @@ export const watchlists = (doc: WorkspaceDoc): List[] => placedWatchlists(doc).m
 export function keepWatchlists(doc: WorkspaceDoc, lists: readonly List[]): void {
   placedWatchlists(doc).forEach((p, i) => {
     const list = lists[i];
-    if (list) Object.assign(p, { markets: [...list.markets], collapsed: [...list.collapsed], flags: { ...list.flags } });
+    if (list) Object.assign(p, { markets: [...list.markets], collapsed: [...list.collapsed], flags: { ...list.flags }, cols: list.cols && [...list.cols] });
   });
 }

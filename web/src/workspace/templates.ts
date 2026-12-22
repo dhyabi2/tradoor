@@ -104,7 +104,7 @@ export function applyTemplate(doc: WorkspaceDoc, template: Template): number {
   for (const g of all) {
     if (inSide.has(g.id)) continue;
     const panels = g.panels.filter((id) => !isChart(doc.panels[id]));
-    if (panels.length > 0) strays.push({ kind: 'tabs', id: uid('tabs'), panels, active: panels.includes(g.active) ? g.active : panels[0]! });
+    if (panels.length > 0) strays.push({ kind: 'tabs', id: uid('tabs'), panels, active: panels.includes(g.active) ? g.active : panels[0]!, ...(g.dock ? { dock: g.dock } : {}) });
   }
 
   // Charts for every cell: those open, then new ones down the watchlist.

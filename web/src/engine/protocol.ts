@@ -216,6 +216,8 @@ export interface ChartParts {
   pnl: boolean;
   lines: boolean;
   plots: boolean;
+  /** The dark backing behind their words. */
+  back: boolean;
 }
 
 /** A strategy backtested over a chart's bars (crates/frost-script strategy), as lib/backtest-live runs it. */

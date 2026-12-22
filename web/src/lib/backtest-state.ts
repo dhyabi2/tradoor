@@ -136,7 +136,7 @@ export const DEFAULT_SETTINGS = (): BacktestSettings => ({
   split: 0,
 });
 
-export const ALL_PARTS: ChartParts = { arrows: true, side: true, price: true, pnl: true, lines: true, plots: true };
+export const ALL_PARTS: ChartParts = { arrows: true, side: true, price: true, pnl: true, lines: true, plots: true, back: true };
 
 export const defaultBacktest = (): BacktestState => ({
   open: true,

@@ -212,6 +212,9 @@ function precisionOf(c: Cols): number {
   return digits;
 }
 
+/** A series' bars folded to `tf`, as of now. */
+const foldNow = (tf: string, c: Cols): Cols => fold_candles(tf, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols;
+
 /** Base bars needed for `bars` bars of `tf` from this series. */
 const baseBars = (series: CandleSeries, tf: TfInfo, bars: number): number =>
   // A ratio is folded to the chart's bars already, and asks each side for its own.
@@ -239,7 +242,7 @@ async function openChartSeries(market: string, tf: TfInfo): Promise<CandleSeries
   }
   if (!legs) return openSeries(market, tf.base, tf.interval);
   const [a, b] = await Promise.all(legs.map((leg) => openSeries(leg, tf.base, tf.interval)));
-  const fold = (c: Cols) => fold_candles(tf.timeframe, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols;
+  const fold = (c: Cols) => foldNow(tf.timeframe, c);
   // Loaded only here: a chart of one market never pays for it.
   const { RatioSeries } = await import('./ratio');
   return new RatioSeries([a!, b!], tf.timeframe, fold, (leg, bars) => baseBars(leg, tf, bars));
@@ -623,7 +626,7 @@ class Slot {
         interval: tf.interval,
         live: tf.live,
         group: tf.group,
-        fold: (c) => fold_candles(tf.timeframe, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols,
+        fold: (c) => foldNow(tf.timeframe, c),
         // The chart's own market read by a script (CVD Aggregated's Binance on a Binance chart) is
         // the chart's own series: deepened to the chart's bars, it gave the chart more, which
         // asked for more again, to the whole history (60,000 1h bars, each run over all of them).
@@ -975,7 +978,7 @@ class Slot {
       this.rest = rest;
     }
     const c = this.tail(series);
-    const folded = fold_candles(this.timeframe, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols;
+    const folded = foldNow(this.timeframe, c);
     const last = folded.time.length > 0 ? folded.time[folded.time.length - 1]! : Number.NEGATIVE_INFINITY;
     this.foldedLast = last;
     // A ratio has no exchange's tick to keep to: its decimals come from its own
@@ -1574,7 +1577,7 @@ async function valuesCall({ market, timeframe, basis, profile = true, bars: want
   let src: Awaited<ReturnType<typeof hold>> | null = null;
   try {
     const c = chart.series.cols;
-    const bars = fold_candles(timeframe, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols;
+    const bars = foldNow(timeframe, c);
     let s = emptyCols();
     if (spec) {
       // Enough source bars to cover the prior session of the last bar, and the view.
@@ -1595,7 +1598,7 @@ async function dailyCall({ market, days }: Calls['daily']['args']): Promise<Dail
   const held = await hold(market, '1d', Math.max(1, Math.min(CHART_BARS, days)));
   try {
     const c = held.series.cols;
-    const bars = lastBars(fold_candles('1d', c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols, days);
+    const bars = lastBars(foldNow('1d', c), days);
     return { time: [...bars.time], open: [...bars.open], high: [...bars.high], low: [...bars.low], close: [...bars.close], precision: precisionOf(bars) };
   } finally {
     held.release();
@@ -1636,7 +1639,7 @@ const calls: Handlers = {
     const held = await hold(market, timeframe, bars);
     try {
       const c = held.series.cols;
-      const k = lastBars(fold_candles(timeframe, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols, bars);
+      const k = lastBars(foldNow(timeframe, c), bars);
       return { ...copyBars(k), barMs: held.tf.barMs, decimals: precisionOf(k) };
     } finally {
       held.release();
@@ -1653,15 +1656,8 @@ const calls: Handlers = {
  */
 async function prefetchCall({ market, timeframe }: Calls['prefetch']['args']): Promise<null> {
   try {
-    const tf = info(timeframe);
-    const series = await openChartSeries(market, tf);
     // Held while it loads, so it is not evicted before the chart arrives.
-    const release = series.subscribe(() => {});
-    try {
-      await series.ensure(baseBars(series, tf, CHART_BARS));
-    } finally {
-      release();
-    }
+    (await hold(market, timeframe, CHART_BARS)).release();
   } catch {
     // The chart will say what went wrong when it is really asked for.
   }

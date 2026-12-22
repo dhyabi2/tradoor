@@ -2710,7 +2710,7 @@ impl Chart {
                 left = left.min(plot.x + plot.w - w - 2.0).max(plot.x + 2.0);
             }
             let moved = left != was;
-            let boxed = !l.plain && l.color != 0;
+            let boxed = !note && !l.plain && l.color != 0;
             if boxed {
                 let fill = Color::rgba(l.color);
                 f.rect(left, top, w, h, fill);
@@ -2723,17 +2723,13 @@ impl Chart {
                     _ => {}
                 }
             }
-            let ink = if l.text_color != 0 {
-                Color::rgba(l.text_color)
-            } else if boxed {
-                Color::rgba(l.color).ink()
-            } else if l.color != 0 {
-                Color::rgba(l.color)
-            } else {
-                t.text
+            let ink = match (l.text_color, l.color) {
+                (0, 0) => t.text,
+                (0, own) if boxed => Color::rgba(own).ink(),
+                (0, own) | (own, _) => Color::rgba(own),
             };
             // A trade's note stands off its candles: the chart's background behind it, its words in bold.
-            if note {
+            if note && l.plain {
                 f.rect(left, top, w, h, t.background.with_alpha(215));
             }
             for (k, line) in lines.iter().enumerate() {
@@ -6316,19 +6312,23 @@ mod tests {
         values[n - 5] = 2.0;
         values.extend([(n - 5) as f64, c.candles()[n - 5].low]);
         let (green, red) = (0x26a6_9aff_u32, 0xff4d_5fff_u32);
-        let shown = |c: &mut Chart, bars: u8| {
-            let meta = format!("pane\t0\nmark\t0\t{green}\t\nlabel\t{red}\t{green}\t1\t{}\t1\tLong\x1f@45000.10\x1f-15.25\n", 2 + 4 * bars);
+        let shown = |c: &mut Chart, bars: u8, backed: u8| {
+            let meta = format!("pane\t0\nmark\t0\t{green}\t\nlabel\t{red}\t{green}\t1\t{}\t{backed}\tLong\x1f@45000.10\x1f-15.25\n", 2 + 4 * bars);
             c.set_formula("bt-trades", "Trades", &meta, &values, false);
-            c.render(1_800_000_000_000).texts.clone()
+            let f = c.render(1_800_000_000_000);
+            (f.texts.clone(), f.positions.len())
         };
-        let texts = shown(&mut c, 63);
+        let (texts, backed) = shown(&mut c, 63, 1);
         let of = |word: &str| texts.iter().find(|t| t.text == word).expect("written");
         assert_eq!((of("Long").color, of("-15.25").color), (Color::rgba(green), Color::rgba(red)));
         assert_eq!(of("@45000.10").color, c.theme.background.contrast_text());
         assert!(of("Long").bold);
         assert!(of("Long").y < of("@45000.10").y && of("@45000.10").y < of("-15.25").y);
         assert!(c.formulas[0].markers[0].arrow);
-        assert!(shown(&mut c, 1).iter().all(|t| t.text != "Long"), "no room before the next one: the arrow alone");
+        let (bare, unbacked) = shown(&mut c, 63, 0);
+        assert!(unbacked < backed, "no backing");
+        assert!(bare.iter().any(|t| t.text == "Long" && t.color == Color::rgba(green)));
+        assert!(shown(&mut c, 1, 1).0.iter().all(|t| t.text != "Long"), "no room before the next one: the arrow alone");
     }
 
     #[test]

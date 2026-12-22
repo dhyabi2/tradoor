@@ -312,7 +312,7 @@ function tradesDrawn(trades: Float64Array, bars: ChartBars, parts: ChartParts): 
     // Past 1 a mark is an arrow, not a dot.
     if (parts.arrows) marks[(note.buy ? 0 : n) + note.bar] = 2;
     if (note.lines.length === 0) continue;
-    rows += `label\t${note.pnl > 0 ? GREEN : RED}\t${note.buy ? GREEN : RED}\t${note.buy ? 1 : 0}\t${2 + 4 * Math.min(63, note.room)}\t1\t${note.lines.join('\x1f')}\n`;
+    rows += `label\t${note.pnl > 0 ? GREEN : RED}\t${note.buy ? GREEN : RED}\t${note.buy ? 1 : 0}\t${2 + 4 * Math.min(63, note.room)}\t${parts.back ? 1 : 0}\t${note.lines.join('\x1f')}\n`;
     points.push(note.bar, (note.buy ? bars.low : bars.high)[note.bar]!);
   }
   const values = new Float64Array(2 * n + points.length);

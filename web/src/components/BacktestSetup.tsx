@@ -246,16 +246,19 @@ export function BacktestSetup(props: TesterProps) {
   );
 }
 
-const PARTS: [keyof ChartParts, string][] = [['arrows', 'Arrows'], ['side', 'Long / Short'], ['price', 'Price'], ['pnl', 'P&L'], ['lines', 'Lines'], ['plots', 'Indicators']];
+const PARTS: [keyof ChartParts, string][] = [['arrows', 'Arrows'], ['side', 'Long / Short'], ['price', 'Price'], ['pnl', 'P&L'], ['back', 'Background'], ['lines', 'Lines'], ['plots', 'Indicators']];
+
+/** The parts that are not the trades' own: they stay as set while the trades are hidden. */
+const apart = (k: keyof ChartParts) => k === 'plots' || k === 'back';
 
 /** What of the strategy the chart shows, each part on or off. With its trades hidden (the eye in the header), a part of them put on shows it alone. */
 function PartChips(props: TesterProps) {
-  const on = (k: keyof ChartParts) => props.state.parts[k] && (k === 'plots' || props.state.draw);
+  const on = (k: keyof ChartParts) => props.state.parts[k] && (apart(k) || props.state.draw);
   const toggle = (k: keyof ChartParts) => {
     const parts = { ...props.state.parts };
-    if (k !== 'plots' && !props.state.draw) for (const [p] of PARTS) if (p !== 'plots') parts[p] = false;
+    if (!apart(k) && !props.state.draw) for (const [p] of PARTS) if (!apart(p)) parts[p] = false;
     parts[k] = !on(k);
-    props.onChange({ parts, draw: k !== 'plots' || props.state.draw });
+    props.onChange({ parts, draw: !apart(k) || props.state.draw });
   };
   return (
     <Step title={tl('Show on the chart')}>

@@ -39,12 +39,14 @@ import { candleStyles, LEGEND, WATERMARK } from '../lib/theme';
 const Watermark = lazy(() => import('../components/Watermark'));
 /** The price scale's right-click menu, loaded the first time it is opened. */
 const ScaleMenu = lazy(() => import('../components/ScaleMenu'));
+/** The TPO quick settings, loaded the first time they are opened. */
+const TpoMenu = lazy(() => import('../components/TpoMenu'));
 import { VenueTag } from '../lib/exchanges';
 import { WatchlistToggle } from '../components/WatchlistToggle';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
 import { dropOwner, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
-import { NAKED_TIP, serializeTpo, TPO_PRESET_TIPS, TPO_PRESETS, tpoPreset, tpoValue, withTpoPreset, withTpoValue } from '../lib/tpo-settings';
+import { serializeTpo, tpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { publishStudies } from '../lib/chart-studies';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
@@ -311,6 +313,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** The TPO period drawn now: chosen, and longer than the candles it stacks. */
   const split = () => (!props.training && props.panel.tpo && tpoFits(props.panel.tpo, timeframe()) ? props.panel.tpo : null);
   const tpoShown = () => split() !== null;
+  const splitName = () => tl(TPO_SPLITS.find((t) => t.value === split())?.label);
+  const tpoWords = () => (split() ? ` · TPO ${splitName()}` : '');
   /** Candles and TPO profiles keep separate drawings, and the training chart its own. */
   const chartKind = (): ChartKind => (props.training ? 'training' : tpoShown() ? 'tpo' : 'candles');
 
@@ -494,6 +498,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     ...(footprintable() ? [{ value: 'footprint', label: 'Footprint', icon: 'footprint' as const }] : []),
     ...(fittingSplits().length > 0 ? [{ value: 'tpo', label: 'TPO', icon: 'tpo' as const }] : []),
   ];
+  const typeShown = () => chartTypes().find((t) => t.value === chartType()) ?? chartTypes()[0]!;
   /** TPO in the period last picked, in this browser, where this timeframe can stack it; Daily to begin with. */
   const setChartType = (type: string) => {
     const fits = fittingSplits();
@@ -1222,8 +1227,6 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     setMenu(null);
     void import('../lib/tpo-edits').then((m) => patchPanel(id, { tpoEdits: m[change](props.panel.tpoEdits ?? '', h) }));
   };
-  const tpoSet = (key: string, value: string) => patchPanel(id, { tpoSettings: withTpoValue(props.panel.tpoSettings, key, value) });
-  const tpoOn = (key: string) => tpoValue(props.panel.tpoSettings, key) === '1';
   createEffect(() => send({ t: 'paneWeights', id: sid, value: paneWeightsSent() }));
   createEffect(() => send({ t: 'pctApart', id: sid, value: props.panel.pctApart === true }));
   createEffect(() => send({ t: 'footprintShown', id: sid, value: footprintOn() }));
@@ -1613,10 +1616,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const capture = (save: boolean) => {
     const l = legend();
     const at = replayAt();
-    const tpo = split() ? ` · TPO ${tl(TPO_SPLITS.find((t) => t.value === split())?.label)}` : '';
     const title = {
       symbol: symbolOf(market()),
-      detail: `${tfLabel(timeframe())}${tpo} · ${venueLabel(market())}`,
+      detail: `${tfLabel(timeframe())}${tpoWords()} · ${venueLabel(market())}`,
       ohlc: l?.ohlc ?? '',
       change: l?.change ?? '',
       up: l?.up !== false,
@@ -2139,8 +2141,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => setTypeMenu((v) => (v === null ? typeButton.offsetLeft - bar.scrollLeft : null))}
         >
-          <Icon name={chartTypes().find((t) => t.value === chartType())?.icon ?? 'candles'} size={14} />
-          <span class="tb-word">{tl(chartTypes().find((t) => t.value === chartType())?.label ?? 'Candles')}</span>
+          <Icon name={typeShown().icon} size={14} />
+          <span class="tb-word">{tl(typeShown().label)}</span>
           <Icon name="chevron" size={10} />
         </button>
 {/* Gone on a footprint or TPO chart, whose cells and profiles the heatmap would only crowd. */}
@@ -2175,7 +2177,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => setTpoMenu((v) => (v === null ? tpoButton.offsetLeft - bar.scrollLeft : null))}
           >
-            <Icon name="chevron" size={11} />
+            <span>{splitName()}</span>
           </button>
         </Show>
         <span class="sep" />
@@ -2249,98 +2251,18 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
 
       <Show when={tpoMenu()} keyed>
         {(left) => (
-          <div class="menu" style={{ left: `${Math.max(0, Math.min(left - 170, box.clientWidth - 250))}px`, top: '25px', width: '240px' }} onPointerDown={(e) => e.stopPropagation()}>
-            {/* How long a profile runs: the one picked is remembered for the next TPO chart. */}
-            <div class="menu-head">{tl('Period')}</div>
-            <div class="group tpo-periods">
-              <For each={fittingSplits()}>
-                {(sp) => (
-                  <button classList={{ cur: split() === sp.value }} onClick={() => setTpoSplit(sp.value)}>
-                    {tl(sp.label)}
-                  </button>
-                )}
-              </For>
-            </div>
-            <hr />
-            {/* A whole look in one click; "Custom" once anything is changed by hand. */}
-            <div class="menu-head">
-              {tl('Preset')}
-              <span class="dim">{tl(tpoPreset(props.panel.tpoSettings) || 'Custom')}</span>
-            </div>
-            <div class="group tpo-periods">
-              <For each={Object.keys(TPO_PRESETS)}>
-                {(name) => (
-                  <button classList={{ cur: tpoPreset(props.panel.tpoSettings) === name }} data-tip={TPO_PRESET_TIPS[name]} onClick={() => patchPanel(id, { tpoSettings: withTpoPreset(props.panel.tpoSettings, name) })}>
-                    {tl(name)}
-                  </button>
-                )}
-              </For>
-            </div>
-            <hr />
-            {/* The options read most often, a click away; kept inside the panel. */}
-            <For
-              each={[
-                { value: 'brightness', label: 'Brightness' },
-                { value: 'solid', label: 'Solid colour' },
-                { value: 'heatmap', label: 'Heat map' },
-                { value: 'candle', label: 'Candle up/down' },
-              ]}
-            >
-              {(mode) => (
-                <button classList={{ cur: tpoValue(props.panel.tpoSettings, 'blockMode') === mode.value }} onClick={() => tpoSet('blockMode', mode.value)}>
-                  {tl(mode.label)}
-                </button>
-              )}
-            </For>
-            {/* Levels first, each with its own options indented under it and off while it is; then how the profile is drawn. */}
-            <For
-              each={[
-                { head: 'Levels' },
-                { key: 'poc', label: 'Point of control', tip: 'The price most brackets traded at' },
-                { key: 'nakedPoc', label: 'Naked POC', tip: NAKED_TIP, of: 'poc' },
-                { key: 'vaRays', label: 'Value area rays', tip: 'Lines at the value area high and low' },
-                { key: 'singlePrints', label: 'Single prints', tip: 'Rows only one bracket traded, inside the profile: gaps price tends to come back and fill' },
-                { key: 'spLabels', label: 'Single print labels', tip: 'Each run’s price range and rows beside it', of: 'singlePrints' },
-                { key: 'tailLabels', label: 'Tails', tip: 'Two or more single prints at the very low (BT) or high (ST), named with their range' },
-                { key: 'poor', label: 'Poor high low', tip: 'A high or low two brackets or more share, with no tail: unfinished business' },
-                { key: 'ib', label: 'Initial balance', tip: 'The first hour’s range on 30-minute bars' },
-                { key: 'ibTargets', label: 'IB targets', tip: '1.5× and 2× the range out from the high and the low', of: 'ib' },
-                { head: 'Display' },
-                { key: 'letters', label: 'Letters in blocks', tip: 'Each block’s bracket letter, once zoomed in far enough to read' },
-                { key: 'highlight', label: 'Highlight start end', tip: 'The open’s block and the close’s block in their own colours' },
-                { key: 'sessionHeader', label: 'Session header', tip: 'Each profile’s session or day written over it' },
-                { key: 'stats', label: 'Header stats', tip: 'A few lines over each profile: its shape, range and rotation, and where it opened' },
-                { key: 'statShape', label: 'Shape', tip: 'D, P, b or DD: where the brackets sit in the range', of: 'stats' },
-                { key: 'statRange', label: 'Range and rotation', tip: 'The high to low, and the rotation factor: each bracket’s high and low against the one before, +1 up, −1 down', of: 'stats' },
-                { key: 'statOpen', label: 'Open and 80% rule', tip: 'Where it opened against the last profile’s value area; the 80% rule once it is back inside for an hour, ✓ once at the far side', of: 'stats' },
-                { key: 'dayType', label: 'Day type', tip: 'Each day’s type, from its initial balance and how far price went past it' },
-                { key: 'vp', label: 'Volume profile', tip: 'Volume against time, beside each profile' },
-              ]}
-            >
-              {(item) =>
-                item.key === undefined ? (
-                  <>
-                    <hr />
-                    <div class="menu-head">{tl(item.head)}</div>
-                  </>
-                ) : (
-                  <button classList={{ sub: !!item.of }} disabled={!!item.of && !tpoOn(item.of)} data-tip={item.tip} onClick={() => tpoSet(item.key, tpoOn(item.key) ? '0' : '1')}>
-                    {tl(item.label)}
-                    <span class={tpoOn(item.key) ? 'bull' : 'dim'}>{tl(tpoOn(item.key) ? 'on' : 'off')}</span>
-                  </button>
-                )
-              }
-            </For>
-            <hr />
-            <button
-              onClick={() => {
-                setTpoMenu(null);
-                setOverlay({ kind: 'tpoSettings', panelId: id });
-              }}
-            >
-              {tl('TPO settings…')}
-            </button>
-          </div>
+          <TpoMenu
+            left={Math.max(0, Math.min(left - 170, box.clientWidth - 250))}
+            splits={fittingSplits()}
+            split={split()}
+            settings={props.panel.tpoSettings}
+            onSplit={setTpoSplit}
+            onChange={(tpoSettings) => patchPanel(id, { tpoSettings })}
+            onAll={() => {
+              setTpoMenu(null);
+              setOverlay({ kind: 'tpoSettings', panelId: id });
+            }}
+          />
         )}
       </Show>
 
@@ -2826,7 +2748,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               <span class="dim where">
                 <Show when={shows(LEGEND.bar)}>
                   {tfLabel(timeframe())}
-                  {split() ? ` · TPO ${tl(TPO_SPLITS.find((t) => t.value === split())?.label)}` : ''} · {venueLabel(market())}
+                  {tpoWords()} · {venueLabel(market())}
                 </Show>
                 <Show when={fpNote() ?? fillNote()}>
                   {(note) => (

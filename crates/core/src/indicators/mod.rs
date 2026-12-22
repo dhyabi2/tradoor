@@ -21,7 +21,7 @@ pub mod volatility;
 
 pub type Series = Vec<Option<f64>>;
 
-pub use cross::{cross_over, cross_under};
+pub use cross::{cross_at, cross_over, cross_under};
 pub use flow::bar_delta;
 pub use momentum::{macd, rsi, stoch_rsi, Macd, StochRsi};
 pub use pivots::{pivot_highs, pivot_lows, Pivot};

@@ -14,16 +14,27 @@ pub fn cross_under(a: &[Option<f64>], b: &[Option<f64>]) -> Vec<Option<bool>> {
 
 fn detect(a: &[Option<f64>], b: &[Option<f64>], up: bool) -> Vec<Option<bool>> {
     let n = a.len().max(b.len());
-    let at = |s: &[Option<f64>], i: usize| s.get(i).copied().flatten();
     let mut out = vec![None; n];
     for i in 1..n {
-        let (Some(a_now), Some(b_now), Some(a_prev), Some(b_prev)) = (at(a, i), at(b, i), at(a, i - 1), at(b, i - 1)) else {
-            continue;
-        };
-        let (prev, now) = (side(a_prev, b_prev), side(a_now, b_now));
+        let Some((prev, now)) = sides(a, b, i) else { continue };
         out[i] = Some(if up { prev <= 0 && now > 0 } else { prev >= 0 && now < 0 });
     }
     out
+}
+
+/// Which side of `b` `a` is on at `i - 1` and at `i`, where all four are there.
+fn sides(a: &[Option<f64>], b: &[Option<f64>], i: usize) -> Option<(i8, i8)> {
+    let side = |i: usize| Some(side(a.get(i).copied()??, b.get(i).copied()??));
+    Some((side(i.checked_sub(1)?)?, side(i)?))
+}
+
+/// The cross at `i` by the same definition: `true` up, `false` down, none if there is none.
+pub fn cross_at(a: &[Option<f64>], b: &[Option<f64>], i: usize) -> Option<bool> {
+    let (prev, now) = sides(a, b, i)?;
+    if prev <= 0 && now > 0 {
+        return Some(true);
+    }
+    (prev >= 0 && now < 0).then_some(false)
 }
 
 /// 1 above, -1 below, 0 touching: within a few parts in a billion of each other.

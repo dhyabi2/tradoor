@@ -2,7 +2,7 @@
 //! and its crosses, EMA 200, the prior-session market profile, and TPO sessions.
 
 use crate::indicators::profile::{profile_by_session, session_start_back, ProfileBasis, ProfileOptions};
-use crate::indicators::{cross_over, cross_under, ema, Series};
+use crate::indicators::{cross_at, ema, Series};
 use crate::{Candle, ChartTimeframe, Interval};
 use crate::time::{DAY, WEEK};
 
@@ -29,15 +29,39 @@ pub fn engine_series(candles: &[Candle]) -> EngineSeries {
 pub fn engine_series_with(candles: &[Candle], (fast, slow, long): (usize, usize, usize)) -> EngineSeries {
     let close: Series = candles.iter().map(|c| Some(c.close)).collect();
     let (ema12, ema25) = (ema(&close, fast), ema(&close, slow));
-    let (up, down) = (cross_over(&ema12, &ema25), cross_under(&ema12, &ema25));
-    let crosses = (0..candles.len())
-        .filter_map(|i| match (up[i], down[i]) {
-            (Some(true), _) => Some(Cross { index: i, bull: true }),
-            (_, Some(true)) => Some(Cross { index: i, bull: false }),
-            _ => None,
-        })
-        .collect();
-    EngineSeries { ema200: ema(&close, long), ema12, ema25, crosses }
+    let mut out = EngineSeries { ema200: ema(&close, long), ema12, ema25, crosses: Vec::new() };
+    out.cross_from(0);
+    out
+}
+
+impl EngineSeries {
+    /// The last bar's figures worked out again, its close having moved and every
+    /// bar before it standing: the same as the whole gives, for three sums. False
+    /// where the bar before has an average to come yet: work out the whole.
+    pub fn move_last(&mut self, candles: &[Candle], (fast, slow, long): (usize, usize, usize)) -> bool {
+        let n = candles.len();
+        let Some(last) = candles.last().filter(|_| n >= 2 && self.ema12.len() == n) else { return false };
+        for (series, len) in [(&mut self.ema12, fast), (&mut self.ema25, slow), (&mut self.ema200, long)] {
+            let Some(before) = series[n - 2] else { return false };
+            let alpha = 2.0 / (len as f64 + 1.0);
+            series[n - 1] = Some(alpha * last.close + (1.0 - alpha) * before);
+        }
+        if self.crosses.last().is_some_and(|c| c.index == n - 1) {
+            self.crosses.pop();
+        }
+        self.cross_from(n - 1);
+        true
+    }
+
+    /// The crosses at `from` and after it, put at the end of those held.
+    #[inline(never)]
+    fn cross_from(&mut self, from: usize) {
+        for index in from..self.ema12.len() {
+            if let Some(bull) = cross_at(&self.ema12, &self.ema25, index) {
+                self.crosses.push(Cross { index, bull });
+            }
+        }
+    }
 }
 
 /// Which session a timeframe's profile describes (a 1d, 1w or 1M one), and which candles build it.

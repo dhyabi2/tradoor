@@ -27,7 +27,6 @@ use anyhow::{anyhow, bail, Context};
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -35,7 +34,7 @@ use tokio::time::sleep;
 use tradoor_store::now_ms;
 use tradoor_venues::{MarketRef, Venue};
 
-use crate::api::{ApiError, ApiResult, AppState};
+use crate::api::{aside, ApiError, ApiResult, AppState};
 use crate::dns::Doh;
 use crate::footprint::{tick_of, unpack, Bar};
 use crate::liquidations::Answer;
@@ -552,15 +551,15 @@ pub async fn history(State(state): State<AppState>, headers: HeaderMap, Query(as
     if ask.bar < HOUR || ask.bar % HOUR != 0 || DAY % ask.bar != 0 {
         return Err(ApiError::bad_request("a bar is an hour, or a whole number of hours that divides a day"));
     }
-    let (from, to) = (ask.from.div_euclid(ask.bar) * ask.bar, ask.to);
-    if to < from || (to - from) / ask.bar > MAX_BARS {
+    let Some((from, to)) = crate::span::span(ask.from, ask.to, ask.bar, MAX_BARS) else {
         return Err(ApiError::bad_request(format!("ask for at most {MAX_BARS} bars at a time")));
-    }
+    };
     let usd = ask.unit.as_deref() == Some("usd");
     let ticks = ask.ticks.filter(|t| *t > 0).unwrap_or(0).min(1_000);
     let now = now_ms();
     if to < now - MINUTE {
-        return Ok(Json(read(&state, &ask.market, tick, ask.bar, usd, ticks, from, to).await?).into_response());
+        let body = read(&state, &ask.market, tick, ask.bar, usd, ticks, from, to).await?;
+        return Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body).into_response());
     }
     let slot = {
         let mut sent = SENT.get_or_init(Default::default).lock().map_err(|_| ApiError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "the history cache is poisoned".into()))?;
@@ -574,13 +573,18 @@ pub async fn history(State(state): State<AppState>, headers: HeaderMap, Query(as
         return Ok(answer.clone().send(&headers));
     }
     let body = read(&state, &ask.market, tick, ask.bar, usd, ticks, from, now).await?;
-    let answer = Answer::new(serde_json::to_vec(&body).map_err(|e| ApiError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?);
+    let answer = Answer::new(body);
     *held = Some(answer.clone());
     Ok(answer.send(&headers))
 }
 
+/// An hour as it is kept: its base, its levels, and its delta's swings.
+type HeldHour = (i64, Vec<u8>, [f64; 4]);
+
+/// The answer's JSON. Months of hours are a lot to unpack and add up, so all but
+/// the asking of the database is done off the threads that answer everyone else.
 #[allow(clippy::too_many_arguments)]
-async fn read(state: &AppState, market: &str, tick: f64, bar_ms: i64, usd: bool, ticks: i64, from: i64, to: i64) -> ApiResult<Value> {
+async fn read(state: &AppState, market: &str, tick: f64, bar_ms: i64, usd: bool, ticks: i64, from: i64, to: i64) -> ApiResult<Vec<u8>> {
     let client = state.pool.get().await?;
     let hours = client
         .query(
@@ -588,15 +592,18 @@ async fn read(state: &AppState, market: &str, tick: f64, bar_ms: i64, usd: bool,
             &[&market, &from, &to],
         )
         .await?;
-    // The settled hours from their files, the database's rows over them: hour, base, levels, swings.
-    let mut held: BTreeMap<i64, (i64, Vec<u8>, [f64; 4])> = BTreeMap::new();
-    if let Some(s) = crate::settled::get() {
-        for (at, bytes) in s.footprint_hours.read(market, from, to) {
+    // The settled hours from their files, the database's rows over them.
+    let name = market.to_string();
+    let mut held: BTreeMap<i64, HeldHour> = aside(move || {
+        let mut held = BTreeMap::new();
+        for (at, bytes) in crate::settled::get().map(|s| s.footprint_hours.read(&name, from, to)).unwrap_or_default() {
             if let Some(h) = crate::settled::unpack_hour(&bytes) {
                 held.insert(at, (h.base, h.levels.to_vec(), h.swing));
             }
         }
-    }
+        held
+    })
+    .await?;
     for r in &hours {
         held.insert(r.get(0), (r.get(1), r.get::<_, &[u8]>(2).to_vec(), [r.get(3), r.get(4), r.get(5), r.get(6)]));
     }
@@ -607,12 +614,19 @@ async fn read(state: &AppState, market: &str, tick: f64, bar_ms: i64, usd: bool,
             &[&market, &(newest + HOUR).max(from).max(to - RECENT), &to],
         )
         .await?;
+    let minutes: Vec<(i64, i64, Vec<u8>)> = minutes.iter().map(|r| (r.get(0), r.get(1), r.get(2))).collect();
+    drop(client);
+    let market = market.to_string();
+    aside(move || serde_json::to_vec(&folded(&market, tick, bar_ms, usd, ticks, &held, &minutes)).unwrap_or_default()).await
+}
 
+/// Hours, and the minutes since the last of them, added up into bars on one grid.
+fn folded(market: &str, tick: f64, bar_ms: i64, usd: bool, ticks: i64, held: &BTreeMap<i64, HeldHour>, minutes: &[(i64, i64, Vec<u8>)]) -> Value {
     // Each bar: its levels in ticks, and its delta as it went — hours carry
     // their own swing, minutes are read one close at a time.
     let mut bars: BTreeMap<i64, Folded> = BTreeMap::new();
     let worth = |level: i64| if usd { level as f64 * tick } else { 1.0 };
-    for (&at, (base, levels, swing)) in &held {
+    for (&at, (base, levels, swing)) in held {
         let bar = bars.entry(at.div_euclid(bar_ms) * bar_ms).or_default();
         let mut net = 0.0;
         for (level, buy, sell) in unpack(*base, levels) {
@@ -624,11 +638,10 @@ async fn read(state: &AppState, market: &str, tick: f64, bar_ms: i64, usd: bool,
         let (up, down) = if usd { (swing[2], swing[3]) } else { (swing[0], swing[1]) };
         bar.swing(up, down, net);
     }
-    for r in &minutes {
-        let at: i64 = r.get(0);
+    for (at, base, levels) in minutes {
         let bar = bars.entry(at.div_euclid(bar_ms) * bar_ms).or_default();
         let mut net = 0.0;
-        for (level, buy, sell) in unpack(r.get(1), r.get(2)) {
+        for (level, buy, sell) in unpack(*base, levels) {
             let held = bar.levels.entry(level).or_insert((0.0, 0.0));
             held.0 += buy * worth(level);
             held.1 += sell * worth(level);
@@ -669,7 +682,7 @@ async fn read(state: &AppState, market: &str, tick: f64, bar_ms: i64, usd: bool,
             })
         })
         .collect();
-    Ok(json!({ "market": market, "tick": tick, "grid": by as f64 * tick, "fitted": fitted, "bars": out }))
+    json!({ "market": market, "tick": tick, "grid": by as f64 * tick, "fitted": fitted, "bars": out })
 }
 
 /// A bar being added up from hours and minutes.

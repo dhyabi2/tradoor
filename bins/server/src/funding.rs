@@ -409,10 +409,9 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
         return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000, 3600000 or 86400000 ms"));
     }
     let to = p.to.unwrap_or_else(now_ms);
-    let from = p.from - p.from.rem_euclid(p.step);
-    if to <= from || (to - from) / p.step > oi::MAX_BUCKETS {
+    let Some((from, to)) = crate::span::span(p.from, to, p.step, oi::MAX_BUCKETS).filter(|(from, to)| to > from) else {
         return Err(ApiError::bad_request(format!("from..to must span 1 to {} steps", oi::MAX_BUCKETS)));
-    }
+    };
     let open_interest = recorder.open_interest();
     if !open_interest.coins().contains(&coin.name) {
         if !state.catalog.lists_perp(&coin.name).await {
@@ -426,7 +425,7 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
     let begins = begins - begins.rem_euclid(p.step);
     let mut out: Vec<(i64, [f64; 5])> = Vec::new();
     if from < begins {
-        let kept = state.archive.read(&crate::archive::FUNDING, &coin.name, from, to.min(begins), p.step);
+        let kept = state.archive.read_aside(&crate::archive::FUNDING, &coin.name, from, to.min(begins), p.step).await?;
         out = crate::archive::candles(&kept, 0, p.step);
     }
     if to > begins {

@@ -28,8 +28,12 @@ pub const KINDS: [&str; 62] = [
 /// A style is a flat object of short settings; this bounds what one row may carry.
 pub const MAX_STYLE_BYTES: usize = 8 * 1024;
 pub const MAX_POINTS: usize = 2000;
+/// The most a drawing's text may say, in characters: a few pages of notes.
+pub const MAX_LABEL: usize = 5_000;
 /// Drawings one browser keeps, over every market: far past any hand's work.
 pub const MAX_PER_OWNER: i64 = 20_000;
+/// And what they take together as stored: many times what any browser holds.
+const MAX_OWNER_BYTES: i64 = 32 * 1024 * 1024;
 
 /// Anchors each kind needs, and whether that is a minimum (path, brush) rather
 /// than an exact count.
@@ -70,11 +74,19 @@ pub fn parse_body(body: &Value) -> Result<DrawingInput, String> {
     })?;
     let points = parse_points(kind, b.get("points"))?;
     let style = parse_style(b.get("style"))?.unwrap_or_default();
-    let label = b.get("label").and_then(Value::as_str).map(str::trim).filter(|l| !l.is_empty()).map(str::to_string);
+    let label = b.get("label").and_then(Value::as_str).map(str::trim).filter(|l| !l.is_empty()).map(short_label).transpose()?;
     if kind == "text" && label.is_none() {
         return Err("a text drawing needs a label".into());
     }
     Ok(DrawingInput { kind: kind.to_string(), points, style, label })
+}
+
+/// A label no longer than one may be.
+fn short_label(text: &str) -> Result<String, String> {
+    if text.chars().count() > MAX_LABEL {
+        return Err(format!("a label may be at most {MAX_LABEL} characters"));
+    }
+    Ok(text.to_string())
 }
 
 /// A style object: flat, scalar values only, and small. `None` when absent; a
@@ -188,9 +200,15 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Query(sco
     let (market, timeframe, chart) = scope.validated()?;
     let input = parse_body(&body).map_err(ApiError::bad_request)?;
     let client = state.pool.get().await?;
-    let held: i64 = client.query_one("SELECT count(*) FROM drawing WHERE owner = $1", &[&owner]).await?.get(0);
+    let all = client
+        .query_one("SELECT count(*), COALESCE(SUM(pg_column_size(points) + pg_column_size(style) + COALESCE(pg_column_size(label), 0)), 0)::int8 FROM drawing WHERE owner = $1", &[&owner])
+        .await?;
+    let (held, bytes): (i64, i64) = (all.get(0), all.get(1));
     if held >= MAX_PER_OWNER {
         return Err(ApiError::bad_request(format!("a browser may keep at most {MAX_PER_OWNER} drawings")));
+    }
+    if bytes >= MAX_OWNER_BYTES {
+        return Err(ApiError::bad_request("this browser's drawings take all the room they may: delete some first"));
     }
     if held == 0 && !crate::limits::new_owner(&state, &headers) {
         return Err(ApiError(axum::http::StatusCode::TOO_MANY_REQUESTS, "too many new browser ids from this address; wait a while".into()));
@@ -227,7 +245,7 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
         Some(Value::Null) => Some(None),
         Some(value) => {
             let text = value.as_str().map(str::trim).filter(|l| !l.is_empty()).ok_or_else(|| ApiError::bad_request("label must be a non-empty string, or null to clear it"))?;
-            Some(Some(text.to_string()))
+            Some(Some(short_label(text).map_err(ApiError::bad_request)?))
         }
     };
     let style = match b.get("style") {
@@ -319,6 +337,8 @@ mod tests {
         rejects(json!({ "points": [point()] }), "invalid kind");
         rejects(json!({ "kind": "text", "points": [point()] }), "needs a label");
         rejects(json!({ "kind": "text", "points": [point()], "label": "   " }), "needs a label");
+        rejects(json!({ "kind": "text", "points": [point()], "label": "é".repeat(MAX_LABEL + 1) }), "at most 5000 characters");
+        assert!(parse_body(&json!({ "kind": "text", "points": [point()], "label": "é".repeat(MAX_LABEL) })).is_ok());
         rejects(json!({ "kind": "path", "points": [point()] }), "needs at least 2 points");
         rejects(json!({ "kind": "brush", "points": vec![point(); 2001] }), "at most 2000 points");
         rejects(json!({ "kind": "long", "points": [point(), point()] }), "needs exactly 3 points");

@@ -527,19 +527,18 @@ pub async fn history(State(state): State<AppState>, Query(p): Query<HistoryParam
         return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000, 3600000 or 86400000 ms"));
     }
     let to = p.to.unwrap_or_else(now_ms);
-    let from = p.from - p.from.rem_euclid(p.step);
-    if to <= from || (to - from) / p.step > MAX_BUCKETS {
+    let Some((from, to)) = crate::span::span(p.from, to, p.step, MAX_BUCKETS).filter(|(from, to)| to > from) else {
         return Err(ApiError::bad_request(format!("from..to must span 1 to {MAX_BUCKETS} steps")));
-    }
+    };
     // Closed days from the files, the rest from the database.
-    let kind = &crate::archive::LIQUIDATIONS;
+    let kind: &'static crate::archive::Kind = &crate::archive::LIQUIDATIONS;
     let client = state.pool.get().await?;
     let mut since: Option<i64> = client.query_one("SELECT MIN(time) FROM liquidation_minute WHERE coin = $1", &[&p.coin]).await?.get(0);
     // Before any day is closed, the files hold what came before the database's first day.
     let closed = state.archive.closed(kind).unwrap_or_else(|| since.map_or(i64::MAX, |t| t - t.rem_euclid(DAY_MS)));
     let mut out: Vec<(i64, Vec<f64>)> = Vec::new();
     if from < closed {
-        let kept = state.archive.read(kind, &p.coin, from, to.min(closed), p.step);
+        let kept = state.archive.read_aside(kind, &p.coin, from, to.min(closed), p.step).await?;
         out = crate::archive::buckets(&kept, p.step, 4, crate::archive::Fold::Sum);
     }
     if let Some(kept) = state.archive.since(kind, &p.coin) {

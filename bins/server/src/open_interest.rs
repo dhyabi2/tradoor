@@ -834,10 +834,9 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
         return Err(ApiError::bad_request("step is one of 60000, 300000, 900000, 1800000, 3600000 or 86400000 ms"));
     }
     let to = p.to.unwrap_or_else(now_ms);
-    let from = p.from - p.from.rem_euclid(p.step);
-    if to <= from || (to - from) / p.step > MAX_BUCKETS {
+    let Some((from, to)) = crate::span::span(p.from, to, p.step, MAX_BUCKETS).filter(|(from, to)| to > from) else {
         return Err(ApiError::bad_request(format!("from..to must span 1 to {MAX_BUCKETS} steps")));
-    }
+    };
     let venues: Vec<OiVenue> = match &p.venues {
         Some(list) => list.split(',').filter(|s| !s.is_empty()).map(|s| OiVenue::parse(s).ok_or_else(|| ApiError::bad_request(format!("unknown venue: {s}")))).collect::<Result<_, _>>()?,
         None => OiVenue::ALL.to_vec(),
@@ -894,7 +893,7 @@ pub async fn candles(State(state): State<AppState>, Query(p): Query<Params>) -> 
     let begins = |v: &OiVenue| since.get(v.id()).map_or(i64::MAX, |t| t - t.rem_euclid(p.step));
     let earliest = venues.iter().map(begins).max().unwrap_or(i64::MAX);
     if from < earliest {
-        let read = state.archive.read(&crate::archive::OPEN_INTEREST, &coin.name, from, to.min(earliest), p.step);
+        let read = state.archive.read_aside(&crate::archive::OPEN_INTEREST, &coin.name, from, to.min(earliest), p.step).await?;
         for venue in &venues {
             let Some(col) = OiVenue::ALL.iter().position(|v| v == venue) else { continue };
             let until = begins(venue);

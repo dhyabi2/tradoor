@@ -47,13 +47,18 @@ const COOKIE_DAYS: u32 = 400;
 
 /// The session's token from the request's cookies, if it holds one.
 fn cookie_token(headers: &HeaderMap) -> Option<String> {
+    token_in(headers, COOKIE)
+}
+
+/// A token this server made (`fresh_token`) from the request's cookie `name`.
+pub fn token_in(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all(axum::http::header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == COOKIE)
+        .find(|(held, _)| *held == name)
         .map(|(_, value)| value.to_string())
         .filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()))
 }
@@ -111,7 +116,7 @@ pub fn hash(token: &str) -> String {
     Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn fresh_token() -> String {
+pub fn fresh_token() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("the system's randomness");
     bytes.iter().map(|b| format!("{b:02x}")).collect()

@@ -243,7 +243,7 @@ export function DrawingSettings(props: {
               <ColorField value={str('textColor', '#2962ff')} onChange={(v) => set('textColor', v)} />
               <SizeSelect value={num('textSize', 14)} onChange={(v) => set('textSize', v)} />
             </SettingRow>
-            <textarea class="dtext" rows={4} value={label() ?? ''} onInput={(e) => setLabel(e.currentTarget.value)} />
+            <textarea class="dtext" rows={4} maxLength={5000} value={label() ?? ''} onInput={(e) => setLabel(e.currentTarget.value)} />
             <SettingRow label="Background">
               <input type="checkbox" checked={str('textBg') !== ''} onChange={(e) => set('textBg', e.currentTarget.checked ? '#2962ff33' : '')} />
               <Show when={str('textBg') !== ''}>
@@ -358,7 +358,7 @@ export function DrawingSettings(props: {
             <ColorField value={str('textColor', str('color', '#2962ff'))} onChange={(v) => set('textColor', v)} />
             <SizeSelect value={num('textSize', 11)} onChange={(v) => set('textSize', v)} />
           </SettingRow>
-          <textarea class="dtext" rows={3} placeholder={tl('Add text')} value={label() ?? ''} onInput={(e) => setLabel(e.currentTarget.value)} />
+          <textarea class="dtext" rows={3} maxLength={5000} placeholder={tl('Add text')} value={label() ?? ''} onInput={(e) => setLabel(e.currentTarget.value)} />
         </Show>
 
         <Show when={tab() === 'coordinates'}>

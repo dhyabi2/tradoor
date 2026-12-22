@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
 use futures_util::{SinkExt, StreamExt};
@@ -170,15 +170,17 @@ impl Discord {
 
     /// Discord's authorize page for this browser, coming back to `redirect`:
     /// to connect alerts (`notify`), to sign in (`signin`), or to add Discord to
-    /// the account the session `session_hash` is signed in to (`link`).
-    pub async fn link(&self, owner: &str, redirect: &str, offset: i32, zone: Option<&str>, mode: &str, session_hash: Option<&str>) -> ApiResult<String> {
+    /// the account the session `session_hash` is signed in to (`link`). `browser`
+    /// is the hash of the cookie the way back must carry.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn link(&self, owner: &str, redirect: &str, offset: i32, zone: Option<&str>, mode: &str, session_hash: Option<&str>, browser: &str) -> ApiResult<String> {
         let state = fresh_code();
         let client = self.pool.get().await?;
         client.execute("DELETE FROM discord_link WHERE created_at < $1", &[&(now_ms() - STATE_GOOD_FOR)]).await?;
         client
             .execute(
-                "INSERT INTO discord_link (state, owner, redirect, created_at, utc_offset, zone, mode, session_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-                &[&state, &owner, &redirect, &now_ms(), &offset, &zone, &mode, &session_hash],
+                "INSERT INTO discord_link (state, owner, redirect, created_at, utc_offset, zone, mode, session_hash, browser) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                &[&state, &owner, &redirect, &now_ms(), &offset, &zone, &mode, &session_hash, &browser],
             )
             .await?;
         Ok(authorize_url(&self.client_id, redirect, &state))
@@ -186,10 +188,17 @@ impl Discord {
 
     /// The reader said yes on Discord's page: who they are, into the server,
     /// a direct message opened; then, by what was asked, an account signed in
-    /// to or a key linked; and a first message.
-    async fn finish(&self, code: &str, state: &str, sessions: &crate::session::Sessions) -> anyhow::Result<Finished> {
+    /// to or a key linked; and a first message. Only in the browser that asked:
+    /// anyone could otherwise send their own link to someone, and collect the
+    /// account that person's yes opened.
+    async fn finish(&self, code: &str, state: &str, browser: Option<&str>, sessions: &crate::session::Sessions) -> anyhow::Result<Finished> {
         let row = {
             let client = self.pool.get().await?;
+            let asked = client.query_opt("SELECT browser FROM discord_link WHERE state = $1 AND NOT finished AND created_at >= $2", &[&state, &(now_ms() - STATE_GOOD_FOR)]).await?;
+            let Some(asked) = asked else { return Ok(Finished::Stale) };
+            if !same_browser(asked.get(0), browser) {
+                return Ok(Finished::Elsewhere);
+            }
             // Spent at once: a callback opened twice does the work once.
             client
                 .query_opt(
@@ -243,7 +252,7 @@ impl Discord {
                 } else {
                     match held {
                         Some(other) if other != asker => {
-                            let offer = crate::account::offer(&client, session_hash.as_deref().unwrap_or_default(), &asker, &other).await?;
+                            let offer = crate::account::offer(&client, session_hash.as_deref().unwrap_or_default(), &asker, &other, "discord").await?;
                             (None, json!({ "state": "elsewhere", "offer": offer }))
                         }
                         held => {
@@ -296,6 +305,8 @@ impl Discord {
 
 enum Finished {
     Stale,
+    /// Opened by a browser other than the one that asked: nothing was done.
+    Elsewhere,
     /// What was asked, how it ended (`connected`, `signedin`, `linked`,
     /// `elsewhere`, `gone`), and why the first message did not arrive, if not.
     Done { mode: String, outcome: String, name: Option<String>, undelivered: Option<String>, site: String },
@@ -303,6 +314,21 @@ enum Finished {
 
 /// Where Discord sends the reader back to, on whichever site they came from.
 pub const CALLBACK_PATH: &str = "/api/discord/callback";
+
+/// The cookie that says a browser is the one that opened Discord's page.
+const BROWSER_COOKIE: &str = "tradoor_discord";
+
+/// `Lax`, not `Strict` as the session's is: Discord's page sends the reader back
+/// here from another site, and a strict cookie would stay behind.
+fn browser_cookie(token: &str, secure: bool) -> HeaderValue {
+    let secure = if secure { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!("{BROWSER_COOKIE}={token}; Path=/api/discord; Max-Age={}; HttpOnly; SameSite=Lax{secure}", STATE_GOOD_FOR / 1_000)).expect("a token is hex")
+}
+
+/// Whether the browser holding `token` is the one a link was made for.
+fn same_browser(asked: Option<&str>, token: Option<&str>) -> bool {
+    matches!((asked, token), (Some(asked), Some(token)) if crate::session::hash(token) == asked)
+}
 
 async fn answer(res: reqwest::Result<reqwest::Response>, secret: &str) -> Result<Value, Refused> {
     let res = res.map_err(|e| Refused { status: 0, code: 0, message: strip(&e.to_string(), secret) })?;
@@ -449,7 +475,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
 
 /// `POST /api/discord/link`: Discord's authorize page for this browser. The
 /// body carries the reader's clock, as Telegram's link does.
-pub async fn link(State(state): State<AppState>, headers: HeaderMap, body: Option<Json<Value>>) -> ApiResult<Json<Value>> {
+pub async fn link(State(state): State<AppState>, headers: HeaderMap, body: Option<Json<Value>>) -> ApiResult<Response> {
     let owner = owner(&headers)?;
     let site = origin(&headers).ok_or_else(|| ApiError::bad_request("the request carries no page origin to come back to"))?;
     let body = body.map_or(Value::Null, |Json(b)| b);
@@ -463,8 +489,12 @@ pub async fn link(State(state): State<AppState>, headers: HeaderMap, body: Optio
         _ => return Err(ApiError::bad_request("mode must be notify, signin or link")),
     };
     let link_session = if mode == "link" { session.as_deref() } else { None };
-    let url = enabled(&state)?.link(&owner, &format!("{site}{CALLBACK_PATH}"), offset, zone, mode, link_session).await?;
-    Ok(Json(json!({ "url": url, "state": url.split("state=").nth(1).and_then(|r| r.split('&').next()).unwrap_or_default(), "goodForMs": STATE_GOOD_FOR })))
+    // One it holds already is kept: another tab of this browser may have Discord's page open too.
+    let browser = crate::session::token_in(&headers, BROWSER_COOKIE).unwrap_or_else(crate::session::fresh_token);
+    let url = enabled(&state)?.link(&owner, &format!("{site}{CALLBACK_PATH}"), offset, zone, mode, link_session, &crate::session::hash(&browser)).await?;
+    let mut res = Json(json!({ "url": url, "state": url.split("state=").nth(1).and_then(|r| r.split('&').next()).unwrap_or_default(), "goodForMs": STATE_GOOD_FOR })).into_response();
+    res.headers_mut().append(axum::http::header::SET_COOKIE, browser_cookie(&browser, state.local.is_none()));
+    Ok(res)
 }
 
 /// `GET /api/discord/collect/{state}`: how a sign-in or a link this browser
@@ -539,7 +569,7 @@ pub struct Callback {
 }
 
 /// `GET /api/discord/callback`: where Discord's authorize page sends the reader.
-pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) -> Html<String> {
+pub async fn callback(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<Callback>) -> Html<String> {
     let Some(discord) = state.discord.as_ref() else {
         return page("Discord is not set up", "This server has no Discord bot.", None);
     };
@@ -547,7 +577,8 @@ pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) 
         let why = if q.error.as_deref() == Some("access_denied") { "You chose not to connect. Nothing was changed." } else { "Discord did not say yes. Try again from Settings." };
         return page("Not connected", why, None);
     };
-    match discord.finish(code, link, &state.sessions).await {
+    let browser = crate::session::token_in(&headers, BROWSER_COOKIE);
+    match discord.finish(code, link, browser.as_deref(), &state.sessions).await {
         Ok(Finished::Done { mode, outcome, name, undelivered, site }) => {
             let home = format!("{site}/");
             let site = if mode == "signin" { format!("{site}/?discord={link}") } else { home };
@@ -566,6 +597,11 @@ pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) 
                 _ => page("Almost there", &format!("Connected, but no message arrived yet.{dm}"), Some(&site)),
             }
         }
+        Ok(Finished::Elsewhere) => page(
+            "Open this in the browser you started in",
+            "Discord has to be finished in the same browser it was started from, so nothing was changed. Open Tradoor Terminal in this browser and start again there. If you did not start this, someone may have sent you their link — ignore it.",
+            None,
+        ),
         Ok(Finished::Stale) => page("Link expired", "This link was used already or is too old. Start again from Settings.", None),
         Err(e) => {
             tracing::warn!(error = %e, "connecting a discord user");
@@ -581,6 +617,26 @@ mod tests {
     #[test]
     fn a_form_encodes_what_a_query_cannot_carry() {
         assert_eq!(form(&[("scope", "identify guilds.join"), ("redirect_uri", "http://localhost:5173/api/discord/callback")]), "scope=identify%20guilds.join&redirect_uri=http%3A%2F%2Flocalhost%3A5173%2Fapi%2Fdiscord%2Fcallback");
+    }
+
+    #[test]
+    fn only_the_browser_that_asked_finishes_a_link() {
+        let token = crate::session::fresh_token();
+        let asked = crate::session::hash(&token);
+        let cookie = browser_cookie(&token, true);
+        let text = cookie.to_str().unwrap();
+        assert!(text.contains("HttpOnly") && text.contains("SameSite=Lax") && text.ends_with("; Secure"), "{text}");
+        assert!(CALLBACK_PATH.starts_with("/api/discord"), "the cookie's path covers the way back");
+        assert!(!browser_cookie(&token, false).to_str().unwrap().contains("Secure"));
+
+        let mut headers = HeaderMap::new();
+        headers.insert("cookie", format!("tradoor_session={}; tradoor_discord={token}", crate::session::fresh_token()).parse().unwrap());
+        let held = crate::session::token_in(&headers, BROWSER_COOKIE);
+        assert!(same_browser(Some(&asked), held.as_deref()));
+        assert!(!same_browser(Some(&asked), None), "a browser that never asked");
+        assert!(!same_browser(Some(&asked), Some(&crate::session::fresh_token())), "one that asked for itself");
+        assert!(!same_browser(Some(&asked), Some(&asked)), "what is kept is not what is held");
+        assert!(!same_browser(None, held.as_deref()), "a link from before links had a browser");
     }
 
     #[test]

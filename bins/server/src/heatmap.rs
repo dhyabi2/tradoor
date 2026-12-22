@@ -35,7 +35,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tradoor_codec::heat::{self, Column, MID, ROWS};
 use tradoor_store::now_ms;
 
-use crate::api::{ApiError, ApiResult, AppState};
+use crate::api::{aside, ApiError, ApiResult, AppState};
 use crate::dns::Doh;
 
 /// The market recorded, and a row's height in dollars.
@@ -71,6 +71,8 @@ const DAY: i64 = 24 * 3_600_000;
 const MINUTE_FLUSHES: u32 = 10;
 /// Columns one reply may hold.
 const MAX_COLUMNS: i64 = 4_000;
+/// The widest a reply's column may be: an hour, the widest a chart draws.
+const MAX_EVERY: i64 = 3_600_000;
 /// How often the blocks being filled are written down.
 const FLUSH: Duration = Duration::from_secs(60);
 /// Levels further than this share of the price are let go: no row reaches them.
@@ -413,6 +415,20 @@ pub async fn recorded() -> Json<Value> {
     Json(json!({ "markets": MARKETS.iter().map(|m| json!({ "market": m.market, "step": m.step })).collect::<Vec<_>>(), "sampleMs": SAMPLE_MS, "keptDays": MINUTE.kept_ms / DAY }))
 }
 
+/// Columns folded `by` of them across as `heat::fold` does, the last in each wider one,
+/// but from any order and holding no more than the reply does: of two at one
+/// time, the first given stands.
+fn folded(columns: impl Iterator<Item = Column>, by: i64) -> Vec<Column> {
+    let mut held: BTreeMap<i64, Column> = BTreeMap::new();
+    for c in columns {
+        let k = c.k.div_euclid(by.max(1));
+        if held.get(&k).is_none_or(|h| h.k < c.k) {
+            held.insert(k, c);
+        }
+    }
+    held.into_iter().map(|(k, c)| Column { k, ..c }).collect()
+}
+
 #[derive(Deserialize)]
 pub struct Ask {
     market: String,
@@ -429,15 +445,17 @@ pub async fn columns(State(state): State<AppState>, Query(ask): Query<Ask>) -> A
     let Some(m) = market_of(&ask.market) else {
         return Err(ApiError::bad_request("this server does not record that market's book"));
     };
-    if ask.every < SAMPLE_MS || ask.every % SAMPLE_MS != 0 || ask.to < ask.from || (ask.to - ask.from) / ask.every > MAX_COLUMNS {
-        return Err(ApiError::bad_request(format!("ask for at most {MAX_COLUMNS} columns, each a whole number of {SAMPLE_MS} ms")));
-    }
+    // Past a minute wide a column is whole minutes, so no reply is folded from more three-second columns than a few days hold.
+    let wide = (SAMPLE_MS..=MAX_EVERY).contains(&ask.every) && ask.every % (if ask.every < MINUTE.ms { SAMPLE_MS } else { MINUTE.ms }) == 0;
+    let Some((from, to)) = crate::span::span(ask.from, ask.to, 1, ask.every.min(MAX_EVERY).saturating_mul(MAX_COLUMNS + 1) - 1).filter(|_| wide) else {
+        return Err(ApiError::bad_request(format!("ask for at most {MAX_COLUMNS} columns, each a whole number of {SAMPLE_MS} ms, or of minutes, up to an hour")));
+    };
     // Minutes where a reply's column is a minute or more; else every column.
     let res = if ask.every % MINUTE.ms == 0 { MINUTE } else { FINE };
     let span = res.block * res.ms;
     let client = state.pool.get().await?;
-    let (k0, k1) = (ask.from.div_euclid(res.ms), ask.to.div_euclid(res.ms));
-    let mut held: BTreeMap<i64, Column> = BTreeMap::new();
+    let (k0, k1) = (from.div_euclid(res.ms), to.div_euclid(res.ms));
+    let mut blocks: Vec<Vec<u8>> = Vec::new();
     // What was recorded, and at minutes the bands of Binance's archive behind it, where nothing was.
     let bands = crate::heatmap_history::bands(m.market);
     let markets: Vec<&str> = if res.ms == MINUTE.ms { vec![m.market, &bands] } else { vec![m.market] };
@@ -445,15 +463,14 @@ pub async fn columns(State(state): State<AppState>, Query(ask): Query<Ask>) -> A
         let rows = client
             .query(
                 "SELECT data FROM heatmap_block WHERE market = $1 AND res = $2 AND start > $3 AND start <= $4 ORDER BY start",
-                &[market, &(res.ms as i32), &(ask.from - span), &ask.to],
+                &[market, &(res.ms as i32), &(from - span), &to],
             )
             .await?;
-        for c in rows.iter().filter_map(|r| unpack(r.get::<_, &[u8]>(0))).flatten().filter(|c| (k0..=k1).contains(&c.k)) {
-            held.entry(c.k).or_insert(c);
-        }
+        blocks.extend(rows.iter().map(|r| r.get(0)));
     }
-    let held: Vec<Column> = held.into_values().collect();
-    let body = pack(&heat::fold(&held, ask.every / res.ms));
+    drop(client);
+    let by = ask.every / res.ms;
+    let body = aside(move || pack(&folded(blocks.iter().filter_map(|b| unpack(b)).flatten().filter(|c| (k0..=k1).contains(&c.k)), by))).await?;
     Ok(([(header::CONTENT_TYPE, "application/octet-stream"), (header::HeaderName::from_static("x-heat-step"), m.step.to_string().as_str()), (header::CACHE_CONTROL, "no-store")], body).into_response())
 }
 
@@ -498,6 +515,21 @@ mod tests {
         // A snapshot the changes skip past does not line up.
         let mut other = Book::default();
         assert!(!other.snapshot(&snapshot, &[json!({ "e": "depthUpdate", "U": 103, "u": 104, "pu": 102, "b": [], "a": [] })]));
+    }
+
+    #[test]
+    fn a_reply_folds_as_the_whole_would_whatever_order_its_blocks_come_in() {
+        let column = |k: i64, size: f64| Column { k, base: 2_272, q: vec![heat::quantize(size); ROWS], bid: 0 };
+        let recorded: Vec<Column> = (0..50).filter(|k| k % 7 != 3).map(|k| column(k, 1.0 + k as f64)).collect();
+        let archived: Vec<Column> = (-20..50).map(|k| column(k, 200.0)).collect();
+        let mut whole: BTreeMap<i64, Column> = BTreeMap::new();
+        for c in recorded.iter().chain(&archived) {
+            whole.entry(c.k).or_insert(c.clone());
+        }
+        let whole: Vec<Column> = whole.into_values().collect();
+        for by in [1, 5, 20] {
+            assert_eq!(folded(recorded.iter().chain(&archived).cloned(), by), heat::fold(&whole, by), "{by} across");
+        }
     }
 
     #[test]

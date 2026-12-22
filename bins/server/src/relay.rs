@@ -146,7 +146,7 @@ pub struct Relay {
     /// Streams relayed at once; past this, a browser keeps retrying its own route.
     streams: Semaphore,
     /// Recent answers by call, handed to everyone who asks the same within ANSWER_FOR.
-    answers: Mutex<HashMap<String, Kept>>,
+    answers: Mutex<Answers>,
     /// One lock per call in flight: the same call asked at once goes to the exchange once.
     flights: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -157,6 +157,9 @@ pub struct Relay {
 const ANSWER_FOR: Duration = Duration::from_secs(2);
 /// Calls kept at most.
 const ANSWERS_KEPT: usize = 2_000;
+/// And their bodies' size together: a kline page is a few hundred kilobytes, so this
+/// is hundreds of them, and the one bound on what a flood of large ones can hold.
+const ANSWERS_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone)]
 struct Kept {
@@ -164,6 +167,31 @@ struct Kept {
     status: StatusCode,
     content_type: Option<String>,
     body: axum::body::Bytes,
+}
+
+#[derive(Default)]
+struct Answers {
+    by: HashMap<String, Kept>,
+    bytes: usize,
+}
+
+impl Answers {
+    fn recent(&self, key: &str, now: Instant) -> Option<Kept> {
+        self.by.get(key).filter(|k| now.duration_since(k.at) < ANSWER_FOR).cloned()
+    }
+
+    /// Those past their time let go as each new one comes — the answers of two
+    /// seconds are few — and one there is no room for is not kept.
+    fn keep(&mut self, key: String, kept: Kept) {
+        let now = kept.at;
+        self.by.retain(|_, k| now.duration_since(k.at) < ANSWER_FOR);
+        self.by.remove(&key);
+        self.bytes = self.by.values().map(|k| k.body.len()).sum();
+        if self.by.len() < ANSWERS_KEPT && self.bytes + kept.body.len() <= ANSWERS_BYTES {
+            self.bytes += kept.body.len();
+            self.by.insert(key, kept);
+        }
+    }
 }
 
 impl Relay {
@@ -175,7 +203,7 @@ impl Relay {
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        Ok(Arc::new(Self { doh, http, streams: Semaphore::new(500), answers: Mutex::new(HashMap::new()), flights: Mutex::new(HashMap::new()) }))
+        Ok(Arc::new(Self { doh, http, streams: Semaphore::new(500), answers: Mutex::new(Answers::default()), flights: Mutex::new(HashMap::new()) }))
     }
 }
 
@@ -191,12 +219,12 @@ pub struct RestQuery {
 }
 
 /// `GET /api/relay/rest?url=…`: the exchange's answer, status and body as they came.
-pub async fn rest(State(state): State<AppState>, Query(q): Query<RestQuery>) -> Result<Response, ApiError> {
+pub async fn rest(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<RestQuery>) -> Result<Response, ApiError> {
     let url = reqwest::Url::parse(&q.url).map_err(|_| ApiError::bad_request("not a URL"))?;
     if !allowed_rest(&url) {
         return Err(ApiError(StatusCode::FORBIDDEN, "only the exchanges' market data calls are relayed".into()));
     }
-    forward(&state, url, None).await
+    forward(&state, limits::client(&headers), url, None).await
 }
 
 /// Whether `url` and `body` are one of the POSTs relayed.
@@ -205,15 +233,15 @@ pub fn allowed_post(url: &reqwest::Url, body: &[u8]) -> bool {
 }
 
 /// `POST /api/relay/rest?url=…`: the same, for the few market data calls that are POSTs.
-pub async fn rest_post(State(state): State<AppState>, Query(q): Query<RestQuery>, body: axum::body::Bytes) -> Result<Response, ApiError> {
+pub async fn rest_post(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<RestQuery>, body: axum::body::Bytes) -> Result<Response, ApiError> {
     let url = reqwest::Url::parse(&q.url).map_err(|_| ApiError::bad_request("not a URL"))?;
     if !allowed_post(&url, &body) {
         return Err(ApiError(StatusCode::FORBIDDEN, "only the exchanges' market data calls are relayed".into()));
     }
-    forward(&state, url, Some(body)).await
+    forward(&state, limits::client(&headers), url, Some(body)).await
 }
 
-async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::Bytes>) -> Result<Response, ApiError> {
+async fn forward(state: &AppState, address: Option<String>, url: reqwest::Url, post: Option<axum::body::Bytes>) -> Result<Response, ApiError> {
     let relay = &state.relay;
     let key = match &post {
         Some(body) => format!("POST {url} {}", String::from_utf8_lossy(body)),
@@ -223,7 +251,7 @@ async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::B
         return Ok(answer(kept));
     }
     // Whoever asks the same while this call is out waits for its answer.
-    let flight = relay.flights.lock().map(|mut f| f.entry(key.clone()).or_default().clone()).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "relay".into()))?;
+    let flight = relay.flight(&key).ok_or_else(|| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "relay".into()))?;
     let _turn = flight.lock().await;
     if let Some(kept) = relay.recent(&key) {
         return Ok(answer(kept));
@@ -234,7 +262,7 @@ async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::B
         Some("open-api.bingx.com") => limits::RELAY_BINGX,
         _ => limits::RELAY_HOST,
     };
-    if !state.limits.take(rate, url.host_str().unwrap_or_default()) {
+    if !state.limits.take_shared(rate, url.host_str().unwrap_or_default(), address.as_deref()) {
         return Ok(limits::too_many("relayed calls to this exchange"));
     }
     let request = match post {
@@ -243,18 +271,22 @@ async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::B
         None => relay.http.get(url),
     };
     // And within the server's share of the exchange, with everything else it asks there (tradoor_limits).
-    let upstream = match request.send_limited_within(RELAY_PATIENCE).await {
+    let mut upstream = match request.send_limited_within(RELAY_PATIENCE).await {
         Ok(upstream) => upstream,
         Err(e) if e.is_held() => return Ok(limits::too_many("calls to this exchange, which is held back to keep this server inside its limits")),
         Err(e) => return Err(ApiError(StatusCode::BAD_GATEWAY, format!("the exchange could not be reached: {e}"))),
     };
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let content_type = upstream.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string);
-    let bytes = upstream.bytes().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the exchange's answer broke off: {e}")))?;
-    if bytes.len() > MAX_BODY {
-        return Err(ApiError(StatusCode::BAD_GATEWAY, "the exchange's answer was too large to relay".into()));
+    // Counted as it comes: one too large is dropped at the limit, not held whole first.
+    let mut body = Vec::with_capacity(upstream.content_length().map_or(0, |n| (n as usize).min(MAX_BODY)));
+    while let Some(part) = upstream.chunk().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the exchange's answer broke off: {e}")))? {
+        if body.len() + part.len() > MAX_BODY {
+            return Err(ApiError(StatusCode::BAD_GATEWAY, "the exchange's answer was too large to relay".into()));
+        }
+        body.extend_from_slice(&part);
     }
-    let kept = Kept { at: Instant::now(), status, content_type, body: bytes };
+    let kept = Kept { at: Instant::now(), status, content_type, body: body.into() };
     if status == StatusCode::OK {
         relay.keep(key, kept.clone());
     }
@@ -263,25 +295,23 @@ async fn forward(state: &AppState, url: reqwest::Url, post: Option<axum::body::B
 
 impl Relay {
     fn recent(&self, key: &str) -> Option<Kept> {
-        let answers = self.answers.lock().ok()?;
-        answers.get(key).filter(|k| k.at.elapsed() < ANSWER_FOR).cloned()
+        self.answers.lock().ok()?.recent(key, Instant::now())
     }
 
     fn keep(&self, key: String, kept: Kept) {
         if let Ok(mut answers) = self.answers.lock() {
-            if answers.len() >= ANSWERS_KEPT {
-                answers.retain(|_, k| k.at.elapsed() < ANSWER_FOR);
-            }
-            if answers.len() < ANSWERS_KEPT {
-                answers.insert(key, kept);
-            }
+            answers.keep(key, kept);
         }
-        // Locks no call holds or waits on any more.
-        if let Ok(mut flights) = self.flights.lock() {
-            if flights.len() > 64 {
-                flights.retain(|_, f| Arc::strong_count(f) > 1);
-            }
+    }
+
+    /// The lock of one call, made if none is out. Those no call holds or waits on any
+    /// more go first: a call refused or failed leaves its own behind.
+    fn flight(&self, key: &str) -> Option<Arc<tokio::sync::Mutex<()>>> {
+        let mut flights = self.flights.lock().ok()?;
+        if flights.len() > 64 {
+            flights.retain(|_, f| Arc::strong_count(f) > 1);
         }
+        Some(flights.entry(key.to_string()).or_default().clone())
     }
 }
 
@@ -306,18 +336,19 @@ pub async fn ws(State(state): State<AppState>, headers: HeaderMap, Query(q): Que
     let Some(url) = stream_url(&q.venue) else {
         return ApiError::bad_request("an unknown venue").into_response();
     };
-    // Everyone's relayed connections to one exchange together, well inside what it bans an address for.
-    if !state.limits.take(limits::RELAY_HOST_OPENS, url) {
-        return limits::too_many("relayed streams opened to this exchange");
-    }
     // One address may hold a page's worth of streams, not the server's all.
-    let held = match limits::client(&headers) {
-        Some(ip) => match state.limits.hold("relay-ws", &ip, limits::RELAY_STREAMS) {
+    let address = limits::client(&headers);
+    let held = match &address {
+        Some(ip) => match state.limits.hold("relay-ws", ip, limits::RELAY_STREAMS) {
             Some(held) => Some(held),
             None => return limits::too_many("relayed streams open"),
         },
         None => None,
     };
+    // Everyone's relayed connections to one exchange together, well inside what it bans an address for.
+    if !state.limits.take_shared(limits::RELAY_HOST_OPENS, url, address.as_deref()) {
+        return limits::too_many("relayed streams opened to this exchange");
+    }
     let relay = state.relay.clone();
     upgrade.max_message_size(MAX_UP_MESSAGE).max_frame_size(MAX_UP_MESSAGE).on_upgrade(move |client| async move {
         let _held = held;
@@ -411,6 +442,24 @@ mod tests {
         let mut flood = Pace::default();
         let waits: Vec<Duration> = (0..20).map(|_| flood.wait(t0)).collect();
         assert_eq!(waits[19], Duration::from_secs(3), "twenty at once go five a second: the last three seconds on");
+    }
+
+    #[test]
+    fn answers_past_their_time_go_and_large_ones_have_a_bound() {
+        let kept = |at: Instant, bytes: usize| Kept { at, status: StatusCode::OK, content_type: None, body: vec![0u8; bytes].into() };
+        let t0 = Instant::now();
+        let mut answers = Answers::default();
+        for i in 0..20 {
+            answers.keep(format!("a{i}"), kept(t0, MAX_BODY));
+        }
+        assert_eq!((answers.by.len(), answers.bytes), (8, ANSWERS_BYTES), "as many as fit, and no more");
+        assert!(answers.recent("a0", t0).is_some() && answers.recent("a19", t0).is_none());
+        answers.keep("a0".into(), kept(t0, 10));
+        assert_eq!(answers.bytes, 7 * MAX_BODY + 10, "one asked again takes its old one's place");
+        let later = t0 + ANSWER_FOR;
+        assert!(answers.recent("a0", later).is_none());
+        answers.keep("b".into(), kept(later, 1_000));
+        assert_eq!((answers.by.len(), answers.bytes), (1, 1_000), "the old ones are let go by the next to come");
     }
 
     #[test]

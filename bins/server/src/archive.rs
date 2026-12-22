@@ -291,6 +291,13 @@ impl Archive {
         out
     }
 
+    /// The same for a request, off the threads that answer everyone else: a span
+    /// of years opens and unpacks hundreds of files.
+    pub async fn read_aside(self: &std::sync::Arc<Self>, kind: &'static Kind, coin: &str, from: i64, to: i64, want: i64) -> crate::api::ApiResult<Vec<(i64, i64, Vec<f64>)>> {
+        let (archive, coin) = (self.clone(), coin.to_string());
+        crate::api::aside(move || archive.read(kind, &coin, from, to, want)).await
+    }
+
     /// When the kept history begins, if any is kept.
     pub fn since(&self, kind: &Kind, coin: &str) -> Option<i64> {
         Self::levels(kind)

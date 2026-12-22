@@ -14,6 +14,7 @@
 //! shared ones do.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -52,6 +53,9 @@ pub const RELAY_BITFINEX: Rate = Rate { name: "relay-bitfinex", per_min: 25.0, b
 /// Relayed calls to BingX from everyone: it answers no page itself, so every chart on
 /// it comes through here, and it allows an address about a hundred in ten seconds.
 pub const RELAY_BINGX: Rate = Rate { name: "relay-bingx", per_min: 300.0, burst: 60.0 };
+/// The most of an exchange's relayed calls or opens one address may take: less
+/// than all, so nobody's charts stop because of somebody else's.
+const ONE_ADDRESS: f64 = 0.6;
 /// Relayed streams opened from one address.
 pub const RELAY_OPENS: Rate = Rate { name: "relay-opens", per_min: 60.0, burst: 30.0 };
 /// Relayed streams opened to one exchange socket from everyone: Binance bans an
@@ -102,6 +106,17 @@ impl Limits {
         self.take_at(rate, key, Instant::now())
     }
 
+    /// Takes one of what everyone together may ask of `host`, for `address`: false
+    /// when it has had its part, before any of the others' is spent, or when all is.
+    pub fn take_shared(&self, rate: Rate, host: &str, address: Option<&str>) -> bool {
+        self.take_shared_at(rate, host, address, Instant::now())
+    }
+
+    fn take_shared_at(&self, rate: Rate, host: &str, address: Option<&str>, now: Instant) -> bool {
+        let part = Rate { name: "one-address", per_min: rate.per_min * ONE_ADDRESS, burst: rate.burst * ONE_ADDRESS };
+        address.is_none_or(|a| self.take_at(part, &format!("{} {host} {a}", rate.name), now)) && self.take_at(rate, host, now)
+    }
+
     fn take_at(&self, rate: Rate, key: &str, now: Instant) -> bool {
         let Ok(mut buckets) = self.buckets.lock() else { return true };
         if buckets.len() > PRUNE_AT {
@@ -143,19 +158,18 @@ pub fn new_owner(state: &AppState, headers: &HeaderMap) -> bool {
 pub fn client(headers: &HeaderMap) -> Option<String> {
     ["cf-connecting-ip", "x-real-ip"].iter().find_map(|name| {
         let ip = headers.get(*name)?.to_str().ok()?.trim();
-        (!ip.is_empty() && ip.len() <= 64).then(|| ip.to_string())
+        (!ip.is_empty() && ip.len() <= 64).then(|| network(ip))
     })
 }
 
-/// The address as one visitor's: an IPv6 one by its first 64 bits, since a
-/// single connection is given all the rest to pick from.
+/// An address as limits count it. IPv6 is handed out a /64 at a time, to a home as
+/// to a phone, and whoever has one can send from any of its addresses: all of it
+/// is one visitor, as everyone behind one IPv4 address is.
 pub fn network(ip: &str) -> String {
-    match ip.parse::<std::net::Ipv6Addr>() {
-        Ok(v6) if v6.to_ipv4_mapped().is_none() => {
-            let s = v6.segments();
-            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
-        }
-        _ => ip.to_string(),
+    match ip.parse::<IpAddr>().map(|a| a.to_canonical()) {
+        Ok(IpAddr::V6(a)) => format!("{}/64", Ipv6Addr::from_bits(a.to_bits() & !u128::from(u64::MAX))),
+        Ok(IpAddr::V4(a)) => a.to_string(),
+        Err(_) => ip.to_string(),
     }
 }
 
@@ -198,6 +212,32 @@ pub async fn middleware(State(state): State<AppState>, req: Request, next: Next)
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn an_ipv6_home_is_one_visitor() {
+        let of = |ip: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("cf-connecting-ip", ip.parse().unwrap());
+            client(&headers).unwrap()
+        };
+        assert_eq!(of("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+        assert_eq!(of("2001:db8:1:2:ffff:abcd:0:9"), of("2001:db8:1:2::1"), "any address of the same /64");
+        assert_ne!(of("2001:db8:1:3::1"), of("2001:db8:1:2::1"), "the next one is someone else's");
+        assert_eq!(of("203.0.113.7"), "203.0.113.7");
+        assert_eq!(of("::ffff:203.0.113.7"), "203.0.113.7", "an IPv4 address written as IPv6");
+        assert_eq!(of("unknown"), "unknown");
+    }
+
+    #[test]
+    fn one_address_cannot_use_up_an_exchange_for_the_rest() {
+        let limits = Limits::default();
+        let now = Instant::now();
+        let took = |address: Option<&str>| (0..200).filter(|_| limits.take_shared_at(RELAY_HOST_OPENS, "wss://x", address, now)).count();
+        assert_eq!(took(Some("a")), 24, "its part of forty");
+        assert_eq!(took(Some("b")), 16, "what is left, none of it spent on the first one's refusals");
+        assert!(limits.take_shared_at(RELAY_HOST_OPENS, "wss://y", Some("a"), now), "another exchange is its own");
+        assert_eq!(took(None), 0, "with no address known, the shared rate alone");
+    }
 
     #[test]
     fn a_bucket_allows_its_burst_then_its_rate() {

@@ -214,7 +214,7 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
     const what = tl(which === 'this' ? 'this account' : 'the other account');
     if (!confirm(tlf("Keep {0}? Every way of signing in to both will open it. The other one's drawings, alerts and journal are not moved: they stay stored, unopened.", what))) return;
     try {
-      const done = await json<{ session: string | null }>(`/api/account/merge/${encodeURIComponent(o.token)}`, { method: 'POST', body: { keep: which, via: o.other.keys[0]?.provider } });
+      const done = await json<{ session: string | null }>(`/api/account/merge/${encodeURIComponent(o.token)}`, { method: 'POST', body: { keep: which } });
       setOffer(null);
       if (done.session) holdSession(done.session);
       else {

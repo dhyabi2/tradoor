@@ -16,7 +16,7 @@ use tradoor_core::timeframe::Source;
 use crate::color::Color;
 use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, Profile, MAX_POINTS};
 use crate::footprint;
-use crate::geometry::{logical_to_time, ribbon_runs, time_to_logical, visible_slice, RibbonRun};
+use crate::geometry::{logical_to_time, time_to_logical, visible_slice, Ribbon};
 use crate::paint::{Align, Baseline, Frame, Rect};
 use crate::scale::{PriceScale, ScaleMode, TimeScale, MIN_BAR_SPACING};
 use crate::tpo;
@@ -608,7 +608,7 @@ pub struct Chart {
     /// Prices counted in billions, written `1.75T` and `761.80B`: the market-cap indices.
     billions: bool,
     engine: EngineSeries,
-    ribbon: Vec<RibbonRun>,
+    ribbon: Ribbon,
     study_specs: Vec<StudySpec>,
     styles: Styles,
     /// The visible profile's point of control and value area edges as last drawn,
@@ -729,7 +729,7 @@ impl Chart {
             precision_override: None,
             billions: false,
             engine: engine_series_with(&[], Styles::default().lengths()),
-            ribbon: Vec::new(),
+            ribbon: Ribbon::default(),
             study_specs: Vec::new(),
             styles: Styles::default(),
             profile_levels: std::cell::Cell::new(None),
@@ -907,7 +907,16 @@ impl Chart {
 
     fn refresh_engine(&mut self) {
         self.engine = engine_series_with(&self.bars, self.styles.lengths());
-        self.ribbon = ribbon_runs(&self.engine.ema12, &self.engine.ema25);
+        self.ribbon = Ribbon::of(&self.engine.ema12, &self.engine.ema25);
+    }
+
+    /// The same after a tick within the forming bar: its own figures alone.
+    fn move_engine(&mut self) {
+        if self.engine.move_last(&self.bars, self.styles.lengths()) {
+            self.ribbon.move_last(&self.engine.ema12, &self.engine.ema25);
+        } else {
+            self.refresh_engine();
+        }
     }
 
     /// How the reader has the studies and layers drawn; see `Styles::parse`.
@@ -997,10 +1006,12 @@ impl Chart {
         let n = self.bars.len();
         // From bar 0 is the whole.
         let from = |tail: usize| if tail * 2 < n { n - tail } else { 0 };
-        // The ribbon and the long average are worked out whole: three averages
-        // over the bars held are cheap, and nothing while neither is drawn.
-        if !(same_bar && self.hidden.contains("ribbon") && self.hidden.contains("ema200")) {
+        // The ribbon and the long average: a tick moves their last figures alone,
+        // from the bar before's, and nothing while neither is drawn.
+        if !same_bar {
             self.refresh_engine();
+        } else if !(self.hidden.contains("ribbon") && self.hidden.contains("ema200")) {
+            self.move_engine();
         }
         self.tails.resize(self.studies.len(), TAIL);
         let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1] };
@@ -2474,15 +2485,12 @@ impl Chart {
             self.tpo_profiles = None;
             return;
         };
-        let bars: Vec<Candle> = (0..self.total_bars())
-            .filter_map(|i| self.bar(i))
-            .map(|b| Candle { open_time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, quote_volume: None, taker_buy: None })
-            .collect();
-        if self.tpo_profiles.as_ref().is_some_and(|p| p.fresh(period, &bars, &self.footprint, &self.tpo_settings, &self.tpo_edits)) {
+        let bars = &self.bars;
+        if self.tpo_profiles.as_ref().is_some_and(|p| p.fresh(period, bars, &self.footprint, &self.tpo_settings, &self.tpo_edits)) {
             return;
         }
-        let tick = tpo::infer_tick(&bars, self.precision());
-        self.tpo_profiles = tpo::build(&bars, period, tick, &self.footprint, &self.tpo_settings, &self.tpo_edits);
+        let tick = tpo::infer_tick(bars, self.precision());
+        self.tpo_profiles = tpo::build(bars, period, tick, &self.footprint, &self.tpo_settings, &self.tpo_edits);
     }
 
     /// The profile under the pointer, by position, while the pointer is over the price pane.
@@ -2864,17 +2872,16 @@ impl Chart {
         let foot = !tpo && self.footprint_drawn();
         let mut tpo_tags = Vec::new();
         if let (true, Some(profiles)) = (tpo, self.tpo_profiles.as_ref()) {
-            let bars: Vec<Candle> = (0..n).filter_map(|i| self.bar(i)).map(|b| Candle { open_time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, quote_volume: None, taker_buy: None }).collect();
             let edge_x = |e: f64| self.time.edge_x(e) as f32;
             let y = |p: f64| price.scale.y(p) as f32;
             let hovered = self.tpo_hovered().filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).map(|(k, _)| k);
-            let view = tpo::View { plot: price.plot, column: self.time.bar_spacing as f32, char_width: self.char_width, theme: t, edge_x: &edge_x, y: &y, bars: &bars, hovered, decimals: self.precision() };
+            let view = tpo::View { plot: price.plot, column: self.time.bar_spacing as f32, char_width: self.char_width, theme: t, edge_x: &edge_x, y: &y, bars: &self.bars, hovered, decimals: self.precision() };
             tpo_tags = tpo::paint(f, &view, profiles, &self.tpo_settings);
         }
         let ribbon_style = |bullish: bool| self.styles.of("ribbon", if bullish { "bull" } else { "bear" });
         self.paint_backgrounds(f, i0, i1);
         if !tpo && !foot && !self.hidden.contains("ribbon") {
-            for run in self.ribbon.iter().filter(|run| !ribbon_style(run.bullish).off) {
+            for run in self.ribbon.runs.iter().filter(|run| !ribbon_style(run.bullish).off) {
                 let pts = visible_slice(&run.points, from - 1.0, to + 1.0);
                 if pts.len() < 2 {
                     continue;
@@ -3493,6 +3500,10 @@ impl Chart {
             let mut last_right = f32::NEG_INFINITY;
             for profile in &profiles.list {
                 let x = self.time.edge_x(profile.first as f64) as f32;
+                // Not written out only to be found off the axis: a day or a month is under ten letters.
+                if x > plot_w || x < -10.0 * self.char_width {
+                    continue;
+                }
                 let text = tpo::axis_label(period, self.shown_time(profile.start));
                 let w = text.len() as f32 * self.char_width;
                 if x < -w || x > plot_w || x < last_right + self.char_width * 2.0 {
@@ -7882,8 +7893,9 @@ mod tests {
                 }
             }
             let whole = engine_series_with(&c.bars, c.styles.lengths());
-            assert!((c.engine.ema200.last().unwrap().unwrap() - whole.ema200.last().unwrap().unwrap()).abs() < 1e-6);
+            assert_eq!((&c.engine.ema12, &c.engine.ema25, &c.engine.ema200), (&whole.ema12, &whole.ema25, &whole.ema200), "the averages to the last digit");
             assert_eq!(c.engine.crosses, whole.crosses);
+            assert_eq!(c.ribbon.runs, Ribbon::of(&whole.ema12, &whole.ema25).runs);
         }
     }
 

@@ -28,7 +28,7 @@ use tradoor_codec::varint;
 use tradoor_store::now_ms;
 use tradoor_venues::{MarketRef, Venue};
 
-use crate::api::{ApiError, ApiResult, AppState};
+use crate::api::{aside, ApiError, ApiResult, AppState};
 use crate::catalog::Catalog;
 use crate::dns::Doh;
 use crate::trades::{self, Print};
@@ -368,10 +368,9 @@ pub async fn bars(State(state): State<AppState>, Query(ask): Query<Ask>) -> ApiR
     let Some(tick) = tick_of(&ask.market) else {
         return Err(ApiError::bad_request("this server does not record that market's footprint"));
     };
-    let (from, to) = (ask.from - ask.from.rem_euclid(60_000), ask.to);
-    if to < from || (to - from) / 60_000 > MAX_MINUTES {
+    let Some((from, to)) = crate::span::span(ask.from, ask.to, 60_000, MAX_MINUTES) else {
         return Err(ApiError::bad_request(format!("ask for at most {MAX_MINUTES} minutes at a time")));
-    }
+    };
     let client = state.pool.get().await?;
     let rows = client
         .query(
@@ -384,9 +383,7 @@ pub async fn bars(State(state): State<AppState>, Query(ask): Query<Ask>) -> ApiR
     // Reading the day files and writing a day of levels is a few tens of
     // milliseconds of work: off the threads that answer everyone else.
     let market = ask.market;
-    let body = tokio::task::spawn_blocking(move || answer(&market, tick, from, to, kept))
-        .await
-        .map_err(|e| ApiError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let body = aside(move || answer(&market, tick, from, to, kept)).await?;
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 

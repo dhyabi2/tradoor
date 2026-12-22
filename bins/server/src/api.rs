@@ -94,6 +94,14 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// Reading files, or unpacking and adding up a lot: off the threads that answer everyone else.
+pub async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> ApiResult<T> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| {
+        tracing::error!(error = %e, "work set aside");
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not be worked out".into())
+    })
+}
+
 impl From<tokio_postgres::Error> for ApiError {
     fn from(e: tokio_postgres::Error) -> Self {
         tracing::error!(error = %e, "database");

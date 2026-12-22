@@ -120,43 +120,58 @@ pub struct RibbonRun {
     pub points: Vec<RibbonPoint>,
 }
 
-/// Cut the EMA 12/25 band into single-colour runs, split at the EXACT crossing
+/// The EMA 12/25 band cut into single-colour runs, split at the EXACT crossing
 /// rather than at a bar — rounding paints a bar's width of the wrong colour
-/// across every cross, and flatters the turn. Warm-up ends a run.
-pub fn ribbon_runs(fast: &[Option<f64>], slow: &[Option<f64>]) -> Vec<RibbonRun> {
-    let mut runs = Vec::new();
-    let mut current: Option<RibbonRun> = None;
-    let mut prev: Option<RibbonPoint> = None;
-    let close = |runs: &mut Vec<RibbonRun>, current: &mut Option<RibbonRun>| {
-        if let Some(run) = current.take().filter(|r| r.points.len() >= 2) {
-            runs.push(run);
+/// across every cross, and flatters the turn. Warm-up ends a run. A run of one
+/// point has nothing to paint.
+#[derive(Default)]
+pub struct Ribbon {
+    pub runs: Vec<RibbonRun>,
+    /// How the runs stood before the last bar: how many, and the last one's points.
+    before_last: (usize, usize),
+}
+
+impl Ribbon {
+    pub fn of(fast: &[Option<f64>], slow: &[Option<f64>]) -> Self {
+        let mut ribbon = Self::default();
+        for i in 0..fast.len().min(slow.len()) {
+            ribbon.add(fast, slow, i);
         }
-    };
-    for i in 0..fast.len().min(slow.len()) {
-        let (Some(f), Some(s)) = (fast[i], slow[i]) else {
-            close(&mut runs, &mut current);
-            prev = None;
-            continue;
-        };
-        let point = RibbonPoint { logical: i as f64, fast: f, slow: s };
-        // Ties are bearish, as in the Pine original: `buy = fast > slow`.
-        let bullish = f > s;
-        match (&mut current, prev) {
-            (Some(run), Some(p)) if run.bullish != bullish => {
-                let crossing = cross_point(p, point);
-                if let Some(c) = crossing {
-                    run.points.push(c);
-                }
-                close(&mut runs, &mut current);
-                current = Some(RibbonRun { bullish, points: crossing.into_iter().chain([point]).collect() });
-            }
-            (Some(run), _) => run.points.push(point),
-            (None, _) => current = Some(RibbonRun { bullish, points: vec![point] }),
-        }
-        prev = Some(point);
+        ribbon
     }
-    close(&mut runs, &mut current);
-    runs
+
+    /// The last bar's averages moved, every bar before it standing: its own end of
+    /// the ribbon taken off and put on again.
+    pub fn move_last(&mut self, fast: &[Option<f64>], slow: &[Option<f64>]) {
+        let (runs, points) = self.before_last;
+        self.runs.truncate(runs);
+        if let Some(run) = self.runs.last_mut() {
+            run.points.truncate(points);
+        }
+        if let Some(i) = fast.len().min(slow.len()).checked_sub(1) {
+            self.add(fast, slow, i);
+        }
+    }
+
+    /// Bar `i`, the one after the last added.
+    #[inline(never)]
+    fn add(&mut self, fast: &[Option<f64>], slow: &[Option<f64>], i: usize) {
+        self.before_last = (self.runs.len(), self.runs.last().map_or(0, |r| r.points.len()));
+        let at = |i: usize| Some(RibbonPoint { logical: i as f64, fast: fast[i]?, slow: slow[i]? });
+        let Some(point) = at(i) else { return };
+        // Ties are bearish, as in the Pine original: `buy = fast > slow`.
+        let bullish = point.fast > point.slow;
+        let mut crossing = None;
+        if let (Some(before), Some(run)) = (i.checked_sub(1).and_then(at), self.runs.last_mut()) {
+            if run.bullish == bullish {
+                run.points.push(point);
+                return;
+            }
+            crossing = cross_point(before, point);
+            run.points.extend(crossing);
+        }
+        self.runs.push(RibbonRun { bullish, points: crossing.into_iter().chain([point]).collect() });
+    }
 }
 
 fn cross_point(a: RibbonPoint, b: RibbonPoint) -> Option<RibbonPoint> {
@@ -228,6 +243,7 @@ mod tests {
     #[test]
     fn ribbon_splits_at_the_exact_crossing() {
         let s = |v: &[f64]| v.iter().copied().map(Some).collect::<Vec<_>>();
+        let ribbon_runs = |fast: &[Option<f64>], slow: &[Option<f64>]| Ribbon::of(fast, slow).runs.into_iter().filter(|r| r.points.len() >= 2).collect::<Vec<_>>();
         let runs = ribbon_runs(&s(&[0.0, 2.0]), &s(&[1.0, 1.0]));
         assert_eq!(runs.iter().map(|r| r.bullish).collect::<Vec<_>>(), [false, true]);
         assert_eq!(runs[0].points.last(), runs[1].points.first());
@@ -237,6 +253,23 @@ mod tests {
         assert_eq!(holes.iter().map(|r| r.points.iter().map(|p| p.logical).collect::<Vec<_>>()).collect::<Vec<_>>(), [vec![0.0, 1.0], vec![3.0, 4.0]]);
         assert!(ribbon_runs(&[Some(2.0), None, Some(3.0)], &[Some(1.0), None, Some(1.0)]).is_empty());
         assert!(!ribbon_runs(&s(&[1.0, 1.0]), &s(&[1.0, 1.0]))[0].bullish);
+    }
+
+    #[test]
+    fn the_last_bar_moves_the_ribbon_as_the_whole_would_have_it() {
+        let slow = vec![Some(1.0); 6];
+        let mut fast = vec![None, Some(0.0), Some(2.0), Some(1.5), Some(1.0 + 1e-15), Some(1.2)];
+        let mut ribbon = Ribbon::of(&fast, &slow);
+        // Across and back, onto the line itself, and from one that all but touches it.
+        for close in [0.5, 1.4, 1.0, 0.2, 3.0, 1.0, 1.1] {
+            fast[5] = Some(close);
+            ribbon.move_last(&fast, &slow);
+            assert_eq!(ribbon.runs, Ribbon::of(&fast, &slow).runs, "at {close}");
+        }
+        let (mut first, one) = (Ribbon::of(&[Some(2.0)], &slow[..1]), [Some(0.5)]);
+        first.move_last(&one, &slow[..1]);
+        assert_eq!(first.runs, Ribbon::of(&one, &slow[..1]).runs);
+        Ribbon::default().move_last(&[], &[]);
     }
 
     #[test]

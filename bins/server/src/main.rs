@@ -56,6 +56,7 @@ mod rule_watch;
 mod research;
 mod session;
 mod signals;
+mod span;
 mod telegram;
 mod trade_counts;
 mod trade_relay;

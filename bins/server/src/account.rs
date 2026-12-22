@@ -87,7 +87,7 @@ pub async fn confirm(pool: &deadpool_postgres::Pool, code: &str, user: i64, chat
         let held: Option<String> = tx.query_opt("SELECT owner FROM account WHERE provider = 'telegram' AND subject = $1", &[&subject]).await?.map(|r| r.get(0));
         let outcome = match held {
             Some(other) if other != asker => {
-                let offer = offer(&tx, session_hash.as_deref().unwrap_or_default(), &asker, &other).await?;
+                let offer = offer(&tx, session_hash.as_deref().unwrap_or_default(), &asker, &other, "telegram").await?;
                 json!({ "state": "elsewhere", "offer": offer })
             }
             held => {
@@ -133,15 +133,15 @@ pub async fn confirm(pool: &deadpool_postgres::Pool, code: &str, user: i64, chat
 }
 
 /// An offer to join the account a session is signed in to with another one,
-/// whose key the same person just proved: good for fifteen minutes, for that
-/// session alone.
-pub async fn offer(client: &impl deadpool_postgres::GenericClient, session_hash: &str, this_owner: &str, other_owner: &str) -> anyhow::Result<String> {
+/// whose key, `via`, the same person just proved: good for fifteen minutes, for
+/// that session alone.
+pub async fn offer(client: &impl deadpool_postgres::GenericClient, session_hash: &str, this_owner: &str, other_owner: &str, via: &str) -> anyhow::Result<String> {
     let token = format!("{}{}", telegram::fresh_code(), telegram::fresh_code());
     client.execute("DELETE FROM account_merge_offer WHERE created_at < $1", &[&(now_ms() - OFFER_GOOD_FOR)]).await?;
     client
         .execute(
-            "INSERT INTO account_merge_offer (token, session_hash, this_owner, other_owner, created_at) VALUES ($1, $2, $3, $4, $5)",
-            &[&token, &session_hash, &this_owner, &other_owner, &now_ms()],
+            "INSERT INTO account_merge_offer (token, session_hash, this_owner, other_owner, created_at, via) VALUES ($1, $2, $3, $4, $5, $6)",
+            &[&token, &session_hash, &this_owner, &other_owner, &now_ms(), &via],
         )
         .await?;
     Ok(token)
@@ -362,20 +362,21 @@ async fn holdings(client: &deadpool_postgres::Object, owner: &str) -> anyhow::Re
     }))
 }
 
-/// An offer this browser's session may act on, or a refusal.
-async fn offered(client: &deadpool_postgres::Object, headers: &HeaderMap, token: &str) -> ApiResult<(String, String)> {
+/// An offer this browser's session may act on — the two accounts, and the key
+/// that proved the other — or a refusal.
+async fn offered(client: &deadpool_postgres::Object, headers: &HeaderMap, token: &str) -> ApiResult<(String, String, String)> {
     let key = session_hash(headers).ok_or_else(|| ApiError::forbidden("sign in first"))?;
     let row = client
-        .query_opt("SELECT this_owner, other_owner FROM account_merge_offer WHERE token = $1 AND session_hash = $2 AND created_at > $3", &[&token, &key, &(now_ms() - OFFER_GOOD_FOR)])
+        .query_opt("SELECT this_owner, other_owner, COALESCE(via, 'discord') FROM account_merge_offer WHERE token = $1 AND session_hash = $2 AND created_at > $3", &[&token, &key, &(now_ms() - OFFER_GOOD_FOR)])
         .await?
         .ok_or_else(|| ApiError(axum::http::StatusCode::GONE, "this offer has expired: link again to be asked again".into()))?;
-    Ok((row.get(0), row.get(1)))
+    Ok((row.get(0), row.get(1), row.get(2)))
 }
 
 /// `GET /api/account/merge/{offer}`: the two accounts, side by side.
 pub async fn merge_offer(State(state): State<AppState>, headers: HeaderMap, Path(token): Path<String>) -> ApiResult<Json<Value>> {
     let client = state.pool.get().await?;
-    let (this, other) = offered(&client, &headers, &token).await?;
+    let (this, other, _) = offered(&client, &headers, &token).await?;
     Ok(Json(json!({ "this": holdings(&client, &this).await?, "other": holdings(&client, &other).await? })))
 }
 
@@ -386,7 +387,7 @@ pub async fn merge_offer(State(state): State<AppState>, headers: HeaderMap, Path
 /// it is signed out. Keeping the other one signs this browser in to it.
 pub async fn merge(State(state): State<AppState>, headers: HeaderMap, Path(token): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let mut client = state.pool.get().await?;
-    let (this, other) = offered(&client, &headers, &token).await?;
+    let (this, other, via) = offered(&client, &headers, &token).await?;
     let (keep, drop) = match body["keep"].as_str() {
         Some("this") => (this.clone(), other.clone()),
         Some("other") => (other.clone(), this.clone()),
@@ -425,8 +426,8 @@ pub async fn merge(State(state): State<AppState>, headers: HeaderMap, Path(token
     // This browser was signed in to the one not kept: it gets a session of the kept one.
     if keep == other {
         let agent = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok());
-        let via = body["via"].as_str().filter(|v| ["telegram", "discord"].contains(v)).unwrap_or("telegram");
-        let session = state.sessions.open(&keep, via, None, agent).await.map_err(|e| {
+        // The key that proved it, as the server saw it: an admin's page asks how a session was opened.
+        let session = state.sessions.open(&keep, &via, None, agent).await.map_err(|e| {
             tracing::error!(error = %e, "opening a session after joining");
             ApiError(axum::http::StatusCode::SERVICE_UNAVAILABLE, "joined: sign in again to open it here".into())
         })?;

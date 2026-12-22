@@ -153,8 +153,8 @@ impl Presence {
     /// Whether a ping of `id` from `ip` is within its address's limits. With no
     /// address (development) there is none, as in `limits`.
     fn within(&self, limits: &Limits, ip: Option<&str>, id: &str, now: i64) -> bool {
-        let Some(from) = ip.map(limits::network) else { return true };
-        limits.take(PINGS, &from) && (self.knows(id, now) || limits.take(NEW_BROWSERS, &from))
+        let Some(from) = ip else { return true };
+        limits.take(PINGS, from) && (self.knows(id, now) || limits.take(NEW_BROWSERS, from))
     }
 
     /// `h` counted in `day`: true when it is new there. A later day starts the

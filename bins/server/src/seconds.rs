@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use tradoor_codec::varint;
 use tradoor_store::now_ms;
 
-use crate::api::{ApiError, ApiResult, AppState};
+use crate::api::{aside, ApiError, ApiResult, AppState};
 
 /// Prices as ten-thousandths: the finest tick of any market recorded.
 const PRICE: f64 = 10_000.0;
@@ -155,25 +155,27 @@ pub async fn bars(State(state): State<AppState>, Query(ask): Query<Ask>) -> ApiR
     if crate::footprint::tick_of(&ask.market).is_none() {
         return Err(ApiError::bad_request("this server does not record that market's seconds"));
     }
-    if ask.to < ask.from || ask.to - ask.from > MAX_MS {
+    let Some((from, to)) = crate::span::span(ask.from, ask.to, 1, MAX_MS) else {
         return Err(ApiError::bad_request("ask for at most an hour of seconds at a time"));
-    }
+    };
+    let first = from - from.rem_euclid(60_000);
     let client = state.pool.get().await?;
     let rows = client
         .query(
             "SELECT minute, bars FROM second_bars WHERE market = $1 AND minute >= $2 AND minute <= $3 ORDER BY minute",
-            &[&ask.market, &(ask.from - ask.from.rem_euclid(60_000)), &ask.to],
+            &[&ask.market, &first, &to],
         )
         .await?;
     // The settled days from their files, the database's rows over them.
-    let mut minutes: std::collections::BTreeMap<i64, Vec<u8>> = crate::settled::get().map(|s| s.seconds.read(&ask.market, ask.from - ask.from.rem_euclid(60_000), ask.to).into_iter().collect()).unwrap_or_default();
+    let market = ask.market.clone();
+    let mut minutes: BTreeMap<i64, Vec<u8>> = aside(move || crate::settled::get().map(|s| s.seconds.read(&market, first, to).into_iter().collect()).unwrap_or_default()).await?;
     for r in &rows {
         minutes.insert(r.get(0), r.get(1));
     }
     let bars: Vec<Value> = minutes
         .iter()
         .flat_map(|(minute, bytes)| unpack(*minute, bytes))
-        .filter(|(t, _)| (ask.from..=ask.to).contains(t))
+        .filter(|(t, _)| (from..=to).contains(t))
         .map(|(t, s)| json!([t, s.open, s.high, s.low, s.close, s.volume, s.buy]))
         .collect();
     // The oldest second kept, so a chart knows when paging back is done.

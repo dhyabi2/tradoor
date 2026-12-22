@@ -702,6 +702,23 @@ impl Profile {
     fn bounds(&self) -> (i64, i64) {
         (self.session.rows.first().map_or(0, |r| r.index), self.session.rows.last().map_or(0, |r| r.index))
     }
+
+    /// The last bar any level this chart runs on until traded back into ends at,
+    /// its own last where it runs none; none while one is still untouched.
+    fn reach(&self, s: &Settings) -> Option<usize> {
+        let n = &self.naked;
+        // One switched off ends where the profile does, and an untouched one past every bar.
+        let of = |on: bool, touch: Option<usize>| if on { touch.unwrap_or(usize::MAX) } else { self.last };
+        let poor = s.poor && s.naked_poor;
+        let (vp_poc, vp_va) = (s.vp && s.vp_poc && s.vp_naked_poc, s.vp && s.vp_naked_va);
+        let mut last = of(s.poc && s.naked_poc, n.poc).max(of(s.naked_va, n.vah)).max(of(s.naked_va, n.val));
+        last = last.max(of(poor && self.poor_high, n.high)).max(of(poor && self.poor_low, n.low));
+        last = last.max(of(vp_poc, n.vp_poc)).max(of(vp_va, n.vp_vah)).max(of(vp_va, n.vp_val));
+        for touch in &n.singles {
+            last = last.max(of(s.singles && s.naked_singles, *touch));
+        }
+        (last < usize::MAX).then_some(last)
+    }
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -1155,6 +1172,10 @@ enum Role {
     Single,
 }
 
+/// How far past the chart's left edge a profile has to end to be off it: a pixel, as an
+/// end just short of the edge is snapped onto it.
+const EDGE: f32 = 1.0;
+
 /// Draws every profile with any part on screen; returns the levels the price
 /// axis should carry.
 pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
@@ -1178,14 +1199,15 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
     let text = !s.hide_text;
     // x where a level stops: the bar that traded back into it, or the chart's edge.
     let naked_end = |touch: Option<usize>| touch.map_or(plot_w, |i| touch_x(v, p, i));
-    let reach_naked = s.naked_poc || s.naked_va || s.naked_singles || s.naked_poor || (s.vp && (s.vp_naked_poc || s.vp_naked_va));
 
     for (k, profile) in p.list.iter().enumerate() {
         let session = &profile.session;
         let x0 = (v.edge_x)(profile.first as f64);
         let slot_end = x0 + profile.columns as f32 * col;
         let blocks_right = x0 + profile.block_columns as f32 * col;
-        if x0 > plot_w || (slot_end < 0.0 && !reach_naked) {
+        // Off the left edge: nothing of it shows but a level still naked there, and
+        // a chart of a year holds hundreds of them, most traded back into in days.
+        if x0 > plot_w || slot_end < 0.0 && profile.reach(s).is_some_and(|i| touch_x(v, p, i) < -EDGE) {
             continue;
         }
         let y_top = |index: i64| (v.y)(p.grid_low + (index + 1) as f64 * p.row_size);
@@ -1228,7 +1250,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
         let open_row = row_of(profile.open);
         let close_row = row_of(profile.close);
         let last_index = session.periods.len().saturating_sub(1);
-        for row in &session.rows {
+        for row in session.rows.iter().filter(|_| slot_end >= -EDGE) {
             let top_y = y_top(row.index);
             let bottom_y = y_bottom(row.index);
             if bottom_y < v.plot.y || top_y > v.plot.bottom() {
@@ -1510,7 +1532,7 @@ fn paint_volume(f: &mut Frame, v: &View, p: &Profiles, s: &Settings, profile: &P
     }
     let alpha = if under { 0x99 } else { 0xff };
     let label_size = (t.font_px - 3.0).max(7.0);
-    for (index, buy, sell) in rows {
+    for (index, buy, sell) in rows.into_iter().filter(|_| slot_end >= -EDGE) {
         let total = buy + sell;
         if total < busiest * s.vp_bin_filter / 100.0 {
             continue;
@@ -1682,6 +1704,37 @@ mod tests {
             assert!(!gaps_x.is_empty() && !gaps_y.is_empty());
             assert!(gaps_x.iter().chain(&gaps_y).all(|g| (g - gaps_x[0]).abs() < 1e-3), "one gap at dpr {dpr}: {gaps_x:?} {gaps_y:?}");
         }
+    }
+
+    /// Days at prices of their own, the second's traded again on the fourth and the others' never.
+    #[test]
+    fn a_profile_off_the_left_edge_leaves_only_what_still_reaches_the_chart() {
+        let mut bars: Vec<Candle> = Vec::new();
+        for (d, base) in [100.0, 200.0, 300.0, 201.0, 320.0].into_iter().enumerate() {
+            bars.extend(day().iter().enumerate().map(|(i, b)| Candle { open_time: (d * 24 + i) as i64 * HOUR, open: b.open - 100.0 + base, high: b.high - 100.0 + base, low: b.low - 100.0 + base, close: b.close - 100.0 + base, ..*b }));
+        }
+        let s = Settings { row_ticks: 10, naked_poc: true, naked_va: true, naked_poor: true, hide_text: true, ..Settings::default() };
+        let p = build_day(&bars, &s, &Edits::default());
+        assert_eq!(p.list.len(), 5);
+        let theme = Theme::default();
+        let y = |price: f64| (500.0 - price) as f32 * 2.0;
+        let w = 600.0;
+        let drawn = |first: usize| {
+            let edge = |b: f64| (b - p.list[first].first as f64) as f32 * 2.0 + 1.0;
+            let v = View { plot: Rect { x: 0.0, y: 0.0, w, h: 1000.0 }, column: 1.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None, decimals: 1 };
+            let mut f = Frame::default();
+            f.begin(w, 1000.0, 1.0, theme.background);
+            let tags = paint(&mut f, &v, &p, &s);
+            (f.positions, tags.iter().map(|t| t.price).collect::<Vec<_>>())
+        };
+        let untouched: Vec<f64> = p.list.iter().filter(|q| q.naked.poc.is_none()).map(|q| q.session.poc).collect();
+        assert!(untouched.contains(&p.list[0].session.poc) && !untouched.contains(&p.list[1].session.poc), "the first day's stands, the second's was traded through: {untouched:?}");
+        // Scrolled to the last day: every price still naked is tagged as with all on screen.
+        let (positions, tags) = drawn(4);
+        assert_eq!(tags, untouched);
+        // A row's blocks are two pixels high here and three wide at most: none of them left of the chart, where the days before are.
+        let blocks: Vec<f32> = positions.chunks(12).filter(|q| q.len() == 12 && q[2] - q[0] <= 3.0 && q[5] - q[1] == 2.0).map(|q| q[2]).collect();
+        assert!(blocks.len() > 5 && blocks.iter().all(|right| *right > 0.0), "blocks drawn off the chart: {blocks:?}");
     }
 
     /// A day of hourly brackets: a thin run up, a fat middle, a thin run down.

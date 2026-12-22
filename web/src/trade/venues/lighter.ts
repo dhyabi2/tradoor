@@ -12,7 +12,7 @@
  */
 import { loadLighterSigner } from '../lighter-signer';
 import { fromHex, toHex } from '../signer';
-import type { AccountRef, Fill, FundingPay, Guards, Link, MarketInfo, Network, OpenOrder, OrderRequest, PastOrder, Position } from '../protocol';
+import { isSpot, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 import { LIGHTER_TAG } from '../counted';
 
@@ -294,6 +294,9 @@ const WHY: Record<string, string> = {
   'canceled-liquidation': 'the account was being liquidated',
 };
 
+/** Whether an order or a trade is on one of Lighter's spot markets (`ETH/USDC`), which tradoor does not trade: by its name, its market's number no longer tells. */
+const onSpot = (o: any): boolean => isSpot(String(o.market_symbol ?? ''));
+
 function readOrder(o: any): OpenOrder & { status: string; statusTime: number } {
   const trigger = num(o.trigger_price);
   return {
@@ -418,7 +421,7 @@ export class LighterConn implements Conn {
       this.state.assetData[p.symbol] = { leverage: imf > 0 ? Math.round(1 / imf) : (prev?.leverage ?? 0), cross: p.margin_mode !== 1, maxBuy: prev?.maxBuy ?? 0, maxSell: prev?.maxSell ?? 0 };
     }
     const fresh: Fill[] = [];
-    for (const list of Object.values(m.trades ?? {}) as any[][]) for (const t of list) fresh.push(this.readTrade(t));
+    for (const list of Object.values(m.trades ?? {}) as any[][]) for (const t of list) if (!onSpot(t)) fresh.push(this.readTrade(t));
     if (fresh.length) {
       const known = new Set(this.state.fills.map((f) => f.tid));
       this.state.fills = [...fresh.filter((f) => !known.has(f.tid)), ...this.state.fills].sort((a, b) => b.time - a.time).slice(0, 2000);
@@ -430,8 +433,10 @@ export class LighterConn implements Conn {
   private readTrade(t: any): Fill {
     const buy = t.bid_account_id === this.idx;
     const taker = t.is_maker_ask ? buy : !buy;
+    // A premium account's fee, in millionths of the trade's worth; a standard one's has none.
+    const fee = (num(t.usd_amount) * num(taker ? t.taker_fee : t.maker_fee)) / 1e6;
     const cloid = buy ? (t.bid_client_id_str ?? t.bid_client_id) : (t.ask_client_id_str ?? t.ask_client_id);
-    return { coin: t.market_symbol ?? this.hub.byId.get(t.market_id)?.coin ?? '', price: num(t.price), size: num(t.size), buy, time: num(t.timestamp), dir: buy ? 'Buy' : 'Sell', pnl: num(buy ? t.bid_account_pnl : t.ask_account_pnl), fee: 0, oid: buy ? t.bid_id : t.ask_id, tid: t.trade_id, crossed: taker, ...(cloid !== undefined ? { cloid: String(cloid) } : {}) };
+    return { coin: t.market_symbol ?? this.hub.byId.get(t.market_id)?.coin ?? '', price: num(t.price), size: num(t.size), buy, time: num(t.timestamp), dir: buy ? 'Buy' : 'Sell', pnl: num(buy ? t.bid_account_pnl : t.ask_account_pnl), fee, oid: buy ? t.bid_id : t.ask_id, tid: t.trade_id, crossed: taker, ...(cloid !== undefined ? { cloid: String(cloid) } : {}) };
   }
 
   readStats(s: any) {
@@ -471,6 +476,7 @@ export class LighterConn implements Conn {
     const open = new Map<number, OpenOrder>(snapshot ? [] : this.state.orders.map((o) => [o.oid, o]));
     for (const orders of Object.values(byMarket ?? {}))
       for (const o of orders) {
+        if (onSpot(o)) continue;
         if (['open', 'pending', 'in-progress'].includes(o.status)) {
           open.set(o.order_index, readOrder(o));
           continue;
@@ -734,11 +740,16 @@ export class LighterConn implements Conn {
   async childCancel(children: Child[], what: string | null): Promise<string | null> {
     const list = children.filter((c) => this.market(c.coin));
     if (!list.length) return null;
-    return this.send(what ?? '', async (sign) => {
-      const out = [];
-      for (const c of list.slice(0, 50)) out.push(await sign({ op: 'cancel', market: this.market(c.coin)!.id, index: Number(c.id) }));
-      return out;
-    }, what === null);
+    let first: string | null = null;
+    for (let i = 0; i < list.length; i += 50) {
+      const no = await this.send(what ?? '', async (sign) => {
+        const out = [];
+        for (const c of list.slice(i, i + 50)) out.push(await sign({ op: 'cancel', market: this.market(c.coin)!.id, index: Number(c.id) }));
+        return out;
+      }, what === null);
+      first ??= no;
+    }
+    return first;
   }
 
   childState(c: Child): { open: boolean; remaining: number; filled: number; avg: number; known: boolean } {
@@ -756,7 +767,7 @@ export class LighterConn implements Conn {
     const d = await this.hub.get(`/api/v1/accountInactiveOrders?account_index=${this.idx}&limit=100`, auth);
     // Lighter's archive can lag minutes behind (testnet listed none of a cancel 5 minutes on): the orders seen closing here fill the gap.
     const past = new Map<number, PastOrder>([...this.closed].map((o) => [o.oid, o]));
-    for (const o of (d.orders ?? []) as any[]) past.set(o.order_index, readOrder(o));
+    for (const o of (d.orders ?? []) as any[]) if (!onSpot(o)) past.set(o.order_index, readOrder(o));
     return [...past.values()].sort((a, b) => b.statusTime - a.statusTime);
   }
 

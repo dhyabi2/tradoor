@@ -415,6 +415,8 @@ export class GateConn implements Conn {
   /** The latest read of the price-triggered orders asked for: an older one landing later is dropped. */
   private triggerReads = 0;
   private kids = new Set<string>();
+  /** Hedge mode (Gate's dual): a coin's long and short held apart, each closed by its side. */
+  private dual = false;
   private available = 0;
   private changed = throttle(50, () => {
     this.state.at = Date.now();
@@ -605,6 +607,7 @@ export class GateConn implements Conn {
     const [a, p] = await Promise.all([this.rest('GET', '/accounts'), this.rest('GET', '/positions', { holding: 'true' })]);
     if (!a.error && a.data) {
       this.uid ||= String(a.data.user ?? '');
+      this.state.twoSided = this.dual = a.data.position_mode ? a.data.position_mode === 'dual' : !!a.data.in_dual_mode;
       this.state.value = num(a.data.total) + num(a.data.unrealised_pnl);
       this.state.marginUsed = num(a.data.position_margin) + num(a.data.order_margin);
       this.available = num(a.data.available);
@@ -733,11 +736,13 @@ export class GateConn implements Conn {
   private triggerOrder(id: string, t: any): OpenOrder | null {
     const m = this.hub.byContract.get(t.initial?.contract);
     if (!m) return null;
-    const pos = this.state.positions.find((p) => p.coin === m.coin);
-    const whole = !!t.initial.close || /^close-/.test(String(t.order_type ?? ''));
+    const held = this.state.positions.filter((p) => p.coin === m.coin);
+    const whole = !!t.initial.close || !!t.initial.auto_size || /^close-/.test(String(t.order_type ?? ''));
     const size = num(t.initial.size);
-    // A whole position's close carries no size: it sells a long, buys a short.
-    const buy = size !== 0 ? size > 0 : /short/.test(String(t.order_type ?? '')) || (pos ? pos.size < 0 : false);
+    // A whole position's close carries no size: it sells a long, buys a short. Which one it names, where it does.
+    const side = /long|short/.exec(`${t.initial.auto_size ?? ''} ${t.order_type ?? ''}`)?.[0];
+    const buy = size !== 0 ? size > 0 : side ? side === 'short' : (held[0]?.size ?? 0) < 0;
+    const pos = held.find((p) => p.size < 0 === buy) ?? held[0];
     const reduce = whole || !!t.initial.reduce_only;
     const trigger = num(t.trigger?.price);
     // Up through the price (rule 1) closes a long at a profit; down through it (rule 2) at a loss.
@@ -996,7 +1001,7 @@ export class GateConn implements Conn {
     if (!m) return `${coin} is not traded on Gate`;
     const l = Math.min(Math.max(1, Math.round(lev)), m.maxLeverage);
     // Cross is leverage 0 with a limit; isolated, the leverage itself.
-    const r = await this.rested(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, 'POST', `/positions/${m.contract}/leverage`, cross ? { leverage: '0', cross_leverage_limit: String(l) } : { leverage: String(l) });
+    const r = await this.rested(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, 'POST', `${this.dual ? '/dual_comp' : ''}/positions/${m.contract}/leverage`, cross ? { leverage: '0', cross_leverage_limit: String(l) } : { leverage: String(l) });
     if (!r.error) {
       const prev = this.state.assetData[coin];
       this.state.assetData[coin] = { leverage: l, cross, maxBuy: prev?.maxBuy ?? 0, maxSell: prev?.maxSell ?? 0 };
@@ -1013,14 +1018,19 @@ export class GateConn implements Conn {
    */
   async exits(coin: string, tp: number | null, sl: number | null, share = 1): Promise<string | null> {
     const m = this.hub.byCoin.get(coin);
-    const p = this.state.positions.find((x) => x.coin === coin && x.size !== 0);
+    const held = this.state.positions.filter((x) => x.coin === coin && x.size !== 0);
+    // Held both ways (hedge mode): the side the price is a take profit or a stop for, by the price now, as on Bitget.
+    const now = held[0] ? held[0].value / Math.abs(held[0].size) : 0;
+    const long = held.length > 1 ? (tp !== null ? tp > now : (sl ?? 0) < now) : (held[0]?.size ?? 0) > 0;
+    const p = held.find((x) => x.size > 0 === long);
     if (!m || !p) return `No ${coin} position`;
-    const long = p.size > 0;
+    if (held.length > 1 && (!(now > 0) || (tp !== null && sl !== null && sl < now !== long))) return `${coin} is held long and short: set the take profit and the stop on either side of the price`;
+    const mine = (o: OpenOrder) => o.coin === coin && o.trigger !== null && o.buy !== long;
     // Take profit: through the price the way the position gains; stop: the way it loses.
     const rule = (isTp: boolean) => (isTp === long ? 1 : 2);
     const place = (isTp: boolean, at: number, contracts: number | null) =>
       this.rested(`${coin} ${isTp ? 'TP' : 'SL'}${contracts ? ` ${Math.round(share * 100)}%` : ''} at ${at}`, 'POST', '/price_orders', {}, {
-        initial: contracts ? { contract: m.contract, size: long ? -contracts : contracts, price: '0', tif: 'ioc', reduce_only: true, text: textId() } : { contract: m.contract, size: 0, price: '0', tif: 'ioc', close: true, reduce_only: true, text: textId() },
+        initial: contracts ? { contract: m.contract, size: long ? -contracts : contracts, price: '0', tif: 'ioc', reduce_only: true, text: textId() } : { contract: m.contract, size: 0, price: '0', tif: 'ioc', ...(this.dual ? { auto_size: long ? 'close_long' : 'close_short' } : { close: true }), reduce_only: true, text: textId() },
         trigger: { strategy_type: 0, price_type: 1, price: this.px(m, at), rule: rule(isTp) },
         order_type: `${contracts ? 'plan-close' : 'close'}-${long ? 'long' : 'short'}-position`,
       });
@@ -1029,7 +1039,7 @@ export class GateConn implements Conn {
       const at = tp ?? sl;
       if (at === null) return null;
       const isTp = tp !== null;
-      const taken = this.state.orders.filter((o) => o.coin === coin && o.trigger !== null && isPartial(o, p.size) && isTp === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
+      const taken = this.state.orders.filter((o) => mine(o) && isPartial(o, p.size) && isTp === /take profit/i.test(o.kind)).reduce((n, o) => n + o.size, 0);
       const size = partialSize(p.size, share, taken, (x) => Math.floor(x / m.q + 1e-9) * m.q);
       if (!(size > 0)) return isTp ? 'Partial take profits already cover the whole position' : 'Partial stops already cover the whole position';
       first = (await place(isTp, at, Math.round(size / m.q))).error;
@@ -1037,7 +1047,7 @@ export class GateConn implements Conn {
       // The whole position's replaces the one there: the new placed first, the old cancelled after.
       for (const [isTp, at] of [[true, tp], [false, sl]] as [boolean, number | null][]) {
         if (at === null) continue;
-        const old = this.state.orders.filter((o) => o.coin === coin && o.positionTpsl && isTp === /take profit/i.test(o.kind));
+        const old = this.state.orders.filter((o) => mine(o) && o.positionTpsl && isTp === /take profit/i.test(o.kind));
         const r = await place(isTp, at, null);
         first ??= r.error;
         if (r.error) continue;

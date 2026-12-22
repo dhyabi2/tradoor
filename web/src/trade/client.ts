@@ -201,13 +201,10 @@ function ask<T = unknown>(make: (id: number) => ToWorker): Promise<{ error: stri
 }
 const err = async (p: Promise<{ error: string | null }>) => (await p).error;
 
-/** The networks one may trade on, for the wallet venues: testnet alone until the order system has been tried in full. Each venue's own are in `VENUE_INFO`. */
-export const NETWORKS: readonly Network[] = ['testnet'];
-
 /** Settings asked to open on adding an account (a Trade panel's account menu), not on the list. */
 export const [addAccountAsked, askAddAccount] = createSignal(false);
-const allowed = (n: Network, venue?: Venue) => (venue ? VENUE_INFO[venue].networks : NETWORKS).includes(n);
-const TESTNET_ONLY = 'Testnet only for now';
+/** Why an account may not be added on that network, or null: each venue's own are in `VENUE_INFO`. */
+const notOpen = (venue: Venue, n: Network) => (VENUE_INFO[venue].networks.includes(n) ? null : `${VENUE_INFO[venue].name}: not open on this network yet`);
 
 /** How long a Hyperliquid trading key is approved for, in days. */
 export const KEY_DAYS = [7, 30, 90, 180] as const;
@@ -215,7 +212,8 @@ export const KEY_DAYS = [7, 30, 90, 180] as const;
 // ---- connecting -------------------------------------------------------------
 
 export async function connectHyperliquid(network: Network, days: number, label: string, walletId?: string): Promise<string | null> {
-  if (!allowed(network)) return TESTNET_ONLY;
+  const no = notOpen('hyperliquid', network);
+  if (no) return no;
   const w = await walletById(walletId);
   if (!w) return 'No browser wallet found: install MetaMask or Rabby, or paste an API wallet key';
   try {
@@ -234,7 +232,8 @@ export async function connectHyperliquid(network: Network, days: number, label: 
 
 /** A Lighter API key made in this browser and registered with one signature of the owner's wallet. */
 export async function connectLighter(network: Network, label: string, apiKeyIndex: number, accountIndex = 0, walletId?: string): Promise<string | null> {
-  if (!allowed(network)) return TESTNET_ONLY;
+  const no = notOpen('lighter', network);
+  if (no) return no;
   const w = await walletById(walletId);
   if (!w) return 'No browser wallet found: install MetaMask or Rabby, or paste an API key';
   try {
@@ -249,13 +248,12 @@ export async function connectLighter(network: Network, label: string, apiKeyInde
 }
 
 /** An exchange's own API key, pasted with its secret and passphrase (Bitget). */
-export const connectApiKey = (o: { venue: Venue; network: Network; label: string; apiKey: string; secret: string; passphrase: string }) =>
-  allowed(o.network, o.venue) ? err(ask((id) => ({ t: 'apiKey', id, ...o }))) : Promise.resolve(`${VENUE_INFO[o.venue].name}: not open on this network yet`);
+export const connectApiKey = async (o: { venue: Venue; network: Network; label: string; apiKey: string; secret: string; passphrase: string }) => notOpen(o.venue, o.network) ?? err(ask((id) => ({ t: 'apiKey', id, ...o })));
 
-export const importKey = (o: { venue: Venue; network: Network; owner: string; label: string; key: string; accountIndex?: number; apiKeyIndex?: number }) =>
-  allowed(o.network) ? err(ask((id) => ({ t: 'importKey', id, ...o, owner: o.owner.trim().toLowerCase() }))) : Promise.resolve(TESTNET_ONLY);
+export const importKey = async (o: { venue: Venue; network: Network; owner: string; label: string; key: string; accountIndex?: number; apiKeyIndex?: number }) =>
+  notOpen(o.venue, o.network) ?? err(ask((id) => ({ t: 'importKey', id, ...o, owner: o.owner.trim().toLowerCase() })));
 
-export const addWatch = (o: { venue: Venue; network: Network; owner: string; label: string; accountIndex?: number }) => (allowed(o.network) ? err(ask((id) => ({ t: 'addWatch', id, ...o }))) : Promise.resolve(TESTNET_ONLY));
+export const addWatch = async (o: { venue: Venue; network: Network; owner: string; label: string; accountIndex?: number }) => notOpen(o.venue, o.network) ?? err(ask((id) => ({ t: 'addWatch', id, ...o })));
 
 export const rename = (account: string, label: string) => post({ t: 'rename', account, label });
 export const remove = (account: string) => post({ t: 'remove', account });

@@ -6,7 +6,7 @@
  * without an order, and a way to remove every key at once.
  */
 import { createEffect, createSignal, For, type JSX, Show } from 'solid-js';
-import { addWatch, clearPassphrase, connectApiKey, connectHyperliquid, connectLighter, importKey, KEY_DAYS, lock, NETWORKS, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
+import { addWatch, clearPassphrase, connectApiKey, connectHyperliquid, connectLighter, importKey, KEY_DAYS, lock, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
 import { walletChoices, type WalletChoice } from './wallet';
 import { short } from './format';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
@@ -126,6 +126,25 @@ export function AccountRow(props: { a: AccountRef; onPick?: (id: string) => void
   );
 }
 
+/** Live or its test network, for an exchange that has both open. */
+function NetworkPick(props: { venue: Venue; network: Network; onPick: (n: Network) => void }) {
+  return (
+    <Show when={VENUE_INFO[props.venue].networks.length > 1}>
+      <div class="om-seg" role="radiogroup" aria-label={tl('Network')}>
+        <For each={VENUE_INFO[props.venue].networks}>
+          {(n) => (
+            <button role="radio" aria-checked={props.network === n} classList={{ on: props.network === n }} onClick={() => props.onPick(n)}>
+              <span>{n === 'testnet' ? tl(VENUE_INFO[props.venue].test) : tl('Live')}</span>
+            </button>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+const NetworkNote = (props: { venue: Venue; network: Network }) => <p class="om-testnote">{props.network === 'testnet' ? tlf('{0}: test money, nothing real.', tl(VENUE_INFO[props.venue].test)) : tl('Live: real money and real orders.')}</p>;
+
 /** Adding an account: on one exchange when `venue` is given (Settings' second step), else with a choice of both. */
 /** The network the form will add to, told to Settings' heading: real money (live) or a test one, by its name. */
 export type NetTag = { live: boolean; name: string };
@@ -133,7 +152,7 @@ export type NetTag = { live: boolean; name: string };
 /** onDone: called once an account is added, so the page can go back to the list. */
 export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => void; onDone?: () => void } = {}) {
   const [venue, setVenue] = createSignal<Venue>(props.venue ?? addable(everyExchange())[0] ?? 'bitget');
-  const network = (): Network => NETWORKS[0] ?? 'testnet';
+  const [network, setNetwork] = createSignal<Network>(VENUE_INFO[venue()].networks[0] ?? 'testnet');
   const [label, setLabel] = createSignal('');
   const [days, setDays] = createSignal(30);
   const [keyIndex, setKeyIndex] = createSignal(TRADOOR_KEY_INDEX);
@@ -160,26 +179,17 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
     else (setDone(ok), setKey(''), setLabel(''), props.onDone?.());
   };
   const app = () => (venue() === 'hyperliquid' ? API[network()].app : LIGHTER[network()].app);
-  createEffect(() => VENUE_INFO[venue()].connect === 'wallet' && props.onNetwork?.({ live: network() === 'mainnet', name: network() === 'mainnet' ? tl('Live') : 'Testnet' }));
+  createEffect(() => VENUE_INFO[venue()].connect === 'wallet' && props.onNetwork?.({ live: network() !== 'testnet', name: network() === 'testnet' ? tl(VENUE_INFO[venue()].test) : tl('Live') }));
   return (
     <section class="om-add">
       <Show when={!props.venue}>
-        <h3>
-          {tl('Add an account')}
-          <Show when={VENUE_INFO[venue()].connect === 'wallet'}>
-            {' '}
-            <span class="om-testnet">Testnet</span>
-          </Show>
-        </h3>
-      </Show>
-      <Show when={VENUE_INFO[venue()].connect === 'wallet'}>
-        <p class="om-testnote">{tl('Testnet only for now: test money, nothing real. As many accounts as you like, each with its own key.')}</p>
+        <h3>{tl('Add an account')}</h3>
       </Show>
       <Show when={!props.venue}>
         <div class="om-seg" role="radiogroup" aria-label={tl('Exchange')}>
           <For each={addable(everyExchange())}>
             {(v) => (
-              <button classList={{ on: venue() === v }} onClick={() => setVenue(v)}>
+              <button classList={{ on: venue() === v }} onClick={() => (setVenue(v), setNetwork(VENUE_INFO[v].networks[0] ?? 'testnet'))}>
                 {VENUE_NAME[v]}
               </button>
             )}
@@ -187,6 +197,10 @@ export function AddAccount(props: { venue?: Venue; onNetwork?: (n: NetTag) => vo
         </div>
       </Show>
       <Show when={VENUE_INFO[venue()].connect === 'wallet'} fallback={<ApiKeyAccount venue={venue()} onNetwork={props.onNetwork} onDone={props.onDone} />}>
+      <NetworkPick venue={venue()} network={network()} onPick={setNetwork} />
+      <Show when={!props.onNetwork}>
+        <NetworkNote venue={venue()} network={network()} />
+      </Show>
       <label class="om-field">
         <span>{tl('Name')}</span>
         <input class="om-input" placeholder={name()} maxlength="40" value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
@@ -354,20 +368,10 @@ function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void; o
   };
   return (
     <>
-      <Show when={info().networks.length > 1}>
-        <div class="om-seg" role="radiogroup" aria-label={tl('Network')}>
-          <For each={info().networks}>
-            {(n) => (
-              <button classList={{ on: network() === n }} onClick={() => setNetwork(n)}>
-                {n === 'testnet' ? tl(info().test) : tl('Live')}
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
+      <NetworkPick venue={props.venue} network={network()} onPick={setNetwork} />
       {/* In Settings the heading carries it, as a tag by the exchange's name. */}
       <Show when={!props.onNetwork}>
-        <p class="om-testnote">{network() === 'testnet' ? tlf('{0}: test money, nothing real.', tl(info().test)) : tl('Live: real money and real orders.')}</p>
+        <NetworkNote venue={props.venue} network={network()} />
       </Show>
       <label class="om-field">
         <span>{tl('Name')}</span>

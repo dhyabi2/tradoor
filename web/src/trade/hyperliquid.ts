@@ -174,6 +174,12 @@ export function approveAgent(o: { network: Network; walletChain: number; agent: 
   return { typed, action };
 }
 
+/**
+ * Whether a name in an account's orders, fills or funding is a perpetual tradoor trades there. A real account's
+ * lists carry its spot (`@107`, `PURR/USDC`) and the other dexes' markets (`xyz:TSLA`) beside them.
+ */
+export const isPerp = (coin: string): boolean => !/^@|[/:]/.test(coin);
+
 /** What `/exchange` answers for an order: each order's fate, in the order sent. */
 export type OrderStatus = { resting: { oid: number; cloid?: string } } | { filled: { totalSz: string; avgPx: string; oid: number; cloid?: string } } | { error: string } | 'success' | 'waitingForFill' | 'waitingForTrigger';
 
@@ -192,9 +198,9 @@ export function refusal(reply: ExchangeReply): string | null {
 
 /** Hyperliquid's terse refusals said plainly, its own words kept after. */
 function inWords(e: string): string {
-  // Testnet's book can sit percents away from the oracle (2026-11-15: bid 63,786, oracle 65,507), and
+  // The book can sit percents away from the oracle (testnet, 2026-11-15: bid 63,786, oracle 65,507), and
   // a price that far off is refused even at the best bid.
-  if (/too far from oracle/i.test(e)) return `The price is too far from Hyperliquid's oracle price, which its book can sit well away from on testnet: a limit nearer the oracle rests until it fills (${e})`;
+  if (/too far from oracle/i.test(e)) return `The price is too far from Hyperliquid's oracle price, which its book can sit away from: a limit nearer the oracle rests until it fills (${e})`;
   // The trading key is gone: it ran out, or the wallet approved a newer tradoor key elsewhere, which replaces it.
   if (/User or API Wallet .* does not exist/i.test(e)) return 'Hyperliquid no longer knows this account\'s trading key: it expired, or this wallet approved tradoor again in another browser, which replaces it. Remove the account and connect the wallet again.';
   return e;

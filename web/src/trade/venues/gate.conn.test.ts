@@ -310,3 +310,43 @@ test('a TP / SL replaced, the old one refused its cancel: said, not two left fir
   c.rest = async (method: string) => (method === 'DELETE' ? { error: 'Server busy (SERVER_ERROR)', data: null } : { error: null, data: method === 'GET' ? [] : {} });
   assertEquals(await c.exits('BTC', null, 44_200), 'SL set at 44200, but the old one at 44000 stays: Server busy (SERVER_ERROR)');
 });
+
+// ---- hedge mode (Gate's dual): a long and a short of one coin ----
+
+const LONG = { ...POSITION, mode: 'dual_long' };
+const SHORT = { ...POSITION, size: -400, value: '1805.4', mode: 'dual_short' };
+const hedged = async (positions: unknown[] = [LONG, SHORT]) => {
+  const t = conn({ lists: { '/accounts': { ...ACCOUNT, position_mode: 'dual' }, '/positions': positions } });
+  await t.c.readAccount();
+  t.rest.length = 0;
+  return t;
+};
+const placed = (rest: Rest[]) => rest.filter((r) => r.method === 'POST' && r.path === '/price_orders').map((r) => [r.json.initial.auto_size, r.json.initial.close, r.json.order_type, r.json.trigger.rule]);
+
+test("in hedge mode a position's TP and SL name the side they close, by the price; one-way names none", async () => {
+  const { c, rest, state } = await hedged();
+  assertEquals([state().twoSided, state().positions.map((p) => p.size)], [true, [0.01, -0.04]]);
+  await c.exits('BTC', 46_000, null);
+  await c.exits('BTC', null, 46_000);
+  assertEquals(placed(rest), [['close_long', undefined, 'close-long-position', 1], ['close_short', undefined, 'close-short-position', 1]]);
+  assert(/either side of the price/.test(await c.exits('BTC', 46_000, 47_000)));
+  const one = conn({ lists: { '/accounts': { ...ACCOUNT, position_mode: 'single' }, '/positions': [SHORT] } });
+  await one.c.readAccount();
+  await one.c.exits('BTC', null, 46_000);
+  assertEquals(placed(one.rest), [[undefined, true, 'close-short-position', 1]]);
+});
+
+test("a hedged TP is read on its own side, at that side's size, and replacing it leaves the other side's", async () => {
+  const { c, rest, state } = await hedged();
+  const tp = (id: number, side: string, rule: number, price: string) => ({ id, status: 'open', initial: { contract: 'BTC_USDT', size: 0, price: '0', auto_size: `close_${side}`, reduce_only: true }, trigger: { price, rule }, order_type: `close-${side}-position` });
+  c.readTriggers([tp(1, 'long', 1, '46000'), tp(2, 'short', 2, '44000')]);
+  assertEquals(state().orders.map((o) => [o.buy, o.kind, o.size, o.positionTpsl]), [[false, 'Take Profit Market', 0.01, true], [true, 'Take Profit Market', 0.04, true]]);
+  await c.exits('BTC', 47_000, null);
+  assertEquals(rest.filter((r) => r.method === 'DELETE').map((r) => r.path), ['/price_orders/1']);
+});
+
+test('leverage in hedge mode goes to its own route', async () => {
+  const { c, rest } = await hedged();
+  await c.leverage('BTC', 5, true);
+  assertEquals([rest[0]!.path, rest[0]!.params], ['/dual_comp/positions/BTC_USDT/leverage', { leverage: '0', cross_leverage_limit: '5' }]);
+});

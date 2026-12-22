@@ -5,7 +5,7 @@
  * the coins in use, and the orders themselves, posted over it so an order
  * costs one round trip and no new connection.
  */
-import { actions, API, assetsOf, isMarketCloid, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
+import { actions, API, assetsOf, isMarketCloid, isPerp, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
 import { isExit, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type FundingPay } from '../protocol';
 import type { Signer } from '../signer';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
@@ -100,7 +100,7 @@ export class HlHub implements Hub {
       if (this.ws !== sock) return;
       this.ws = null;
       this.setLink('closed');
-      for (const [, p] of this.posts) (clearTimeout(p.timer), p.reject(new Error('The connection closed')));
+      for (const [, p] of this.posts) (clearTimeout(p.timer), p.reject(new Error('The connection closed: check the order before sending it again')));
       this.posts.clear();
       setTimeout(() => this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
     };
@@ -112,7 +112,7 @@ export class HlHub implements Hub {
     if (sock && sock.readyState === WebSocket.OPEN) {
       const id = ++this.postId;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => (this.posts.delete(id), reject(new Error('No answer from Hyperliquid in 10 s'))), 10_000) as unknown as number;
+        const timer = setTimeout(() => (this.posts.delete(id), reject(new Error('No answer from Hyperliquid in 10 s: check the order before sending it again'))), 10_000) as unknown as number;
         this.posts.set(id, { resolve, reject, timer });
         sock.send(JSON.stringify({ method: 'post', id, request: { type: kind, payload } }));
       });
@@ -353,12 +353,12 @@ export class HlConn implements Conn {
   }
 
   readOrders(orders: any[]) {
-    this.state.orders = orders.map(readOrder);
+    this.state.orders = orders.filter((o) => isPerp(o.coin)).map(readOrder);
     this.changed();
   }
 
   readFills(fills: any[], snapshot: boolean) {
-    const fresh = fills.map(readFill);
+    const fresh = fills.filter((f) => isPerp(f.coin)).map(readFill);
     const known = new Set(this.state.fills.map((f) => f.tid));
     this.state.fills = [...fresh.filter((f) => !known.has(f.tid)), ...this.state.fills].sort((a, b) => b.time - a.time).slice(0, 2000);
     // A fill moves the position (and a unified account's spot USDC): read them now rather than at the next push.
@@ -596,7 +596,9 @@ export class HlConn implements Conn {
       ...(sl !== null ? [orderWire({ asset, buy, price: triggerLimit(buy, sl), size, reduceOnly: true, trigger: { price: sl, market: true, tpsl: 'sl' } })] : []),
     ];
     if (!wires.length) return null;
-    return this.send(actions.order(wires, 'positionTpsl'), `${coin} ${tp !== null ? `TP ${tp}` : ''}${tp !== null && sl !== null ? ', ' : ''}${sl !== null ? `SL ${sl}` : ''}`);
+    const no = await this.send(actions.order(wires, 'positionTpsl'), `${coin} ${tp !== null ? `TP ${tp}` : ''}${tp !== null && sl !== null ? ', ' : ''}${sl !== null ? `SL ${sl}` : ''}`);
+    // The one before is gone by now: said, so the position is not taken for protected.
+    return no && old.length ? `${no} (the ${coin} ${sl !== null ? 'stop' : 'take profit'} before it was already cancelled: set it again)` : no;
   }
 
   /** Cancels the orders, then closes the positions at the market: one coin's, or all. */
@@ -629,7 +631,7 @@ export class HlConn implements Conn {
   /** The latest 2,000 orders that are done: filled, cancelled, rejected, triggered. */
   async history(): Promise<PastOrder[]> {
     const list = (await this.hub.request('info', { type: 'historicalOrders', user: this.ref.owner })) as { order: any; status: string; statusTimestamp: number }[];
-    return list.filter((h) => h.status !== 'open').map((h) => ({ ...readOrder(h.order), status: h.status, statusTime: h.statusTimestamp }));
+    return list.filter((h) => h.status !== 'open' && isPerp(h.order.coin)).map((h) => ({ ...readOrder(h.order), status: h.status, statusTime: h.statusTimestamp }));
   }
 
   async fundingHistory(since: number): Promise<FundingPay[]> {
@@ -645,7 +647,7 @@ export class HlConn implements Conn {
         span = Math.max(3_600_000, span / 4);
         continue;
       }
-      for (const h of list) if (h.delta?.type === 'funding') out.push(readFunding(h.time, h.delta));
+      for (const h of list) if (h.delta?.type === 'funding' && isPerp(h.delta.coin)) out.push(readFunding(h.time, h.delta));
       end = from - 1;
       if (list.length < 150) span *= 2;
     }

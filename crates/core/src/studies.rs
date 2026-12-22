@@ -573,8 +573,8 @@ pub struct ArtLabel {
     pub text_color: u32,
     /// 0 above, 1 below, 2 left of, 3 right of, 4 on its point.
     pub place: u8,
-    /// 0 tiny to 3 large. Past 3 a trade's note, small: 4 and the bars to the next one on its side,
-    /// left out while it is wider than those; a line from `+` or `-` in `color`, from `@` as the axes' text.
+    /// 0 tiny to 3 large. Past 3 a trade's note, beyond its arrow: and four times the bars to
+    /// the next one on its side, left out while it is wider than those; a line from `+` or `-` in `color`, from `@` in plain ink.
     pub size: u8,
     /// Its text alone, no box.
     pub plain: bool,

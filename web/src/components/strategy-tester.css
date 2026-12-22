@@ -83,11 +83,11 @@
 .bt-step-head b { font-size: .75rem; font-weight: 600; color: var(--text); }
 .bt-step-mark { flex: none; width: 6px; height: 6px; background: var(--primary); transform: rotate(45deg); align-self: center; margin: 0 2px; }
 .bt-chips { display: inline-flex; flex-wrap: wrap; gap: 3px; }
-.bt-chips button { height: 20px; padding: 0 8px; border: 1px solid var(--border); color: var(--muted); }
+.bt-chips button { height: 20px; text-box: trim-both cap alphabetic; padding: 0 8px; border: 1px solid var(--border); color: var(--muted); }
 .bt-chips button:hover { color: var(--text); border-color: var(--muted); }
 .bt-chips button.on { border-color: var(--primary); color: var(--text); background: color-mix(in oklab, var(--primary) 12%, transparent); }
 .bt-templates { display: flex; flex-wrap: wrap; gap: 4px; }
-.bt-template { height: 22px; padding: 0 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+.bt-template { height: 22px; text-box: trim-both cap alphabetic; padding: 0 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
 .bt-template:hover { border-color: var(--primary); }
 .bt-say { margin: 6px 0 3px; color: var(--text); font-weight: 600; }
 .bt-rules { margin-bottom: 4px; padding: 0; border: 0; }

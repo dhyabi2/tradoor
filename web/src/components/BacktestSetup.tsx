@@ -7,7 +7,7 @@
  * other ways in, for a strategy written as Frost Script.
  */
 import { createEffect, createMemo, createResource, createSignal, For, Index, on, Show, type JSX } from 'solid-js';
-import type { FormulaDescription, FormulaInput } from '../engine/protocol';
+import type { ChartParts, FormulaDescription, FormulaInput } from '../engine/protocol';
 import { EXAMPLES, isPerp, OP_LABEL, operand, OPERAND_INFO, operandLabel, rulesSource, venueFees } from '../lib/backtest';
 import { DEFAULT_RULES, MAX_CODE, MAX_RULES, OPS, type BacktestSettings, type Condition, type ExitSetting, type Operand, type RuleSet, type Rules } from '../lib/backtest-state';
 import { canWrite, community, describe, formulas, loadCommunity, setEditing, type Formula } from '../lib/formulas';
@@ -212,6 +212,7 @@ export function BacktestSetup(props: TesterProps) {
         <Protect {...props} />
       </section>
       <section class="bt-col">
+        <PartChips {...props} />
         <Money {...props} set={set} />
         <Step title={tl('Tested over')} hint={tlf('{0} bars held{1}', props.bars.toLocaleString('en-US'), props.loading ? tl(', loading more…') : props.exhausted ? tl(', the exchange’s whole history') : '')}>
           <Chips
@@ -242,6 +243,32 @@ export function BacktestSetup(props: TesterProps) {
         <Realism {...props} set={set} />
       </section>
     </div>
+  );
+}
+
+const PARTS: [keyof ChartParts, string][] = [['arrows', 'Arrows'], ['side', 'Long / Short'], ['price', 'Price'], ['pnl', 'P&L'], ['lines', 'Lines'], ['plots', 'Indicators']];
+
+/** What of the strategy the chart shows, each part on or off. With its trades hidden (the eye in the header), a part of them put on shows it alone. */
+function PartChips(props: TesterProps) {
+  const on = (k: keyof ChartParts) => props.state.parts[k] && (k === 'plots' || props.state.draw);
+  const toggle = (k: keyof ChartParts) => {
+    const parts = { ...props.state.parts };
+    if (k !== 'plots' && !props.state.draw) for (const [p] of PARTS) if (p !== 'plots') parts[p] = false;
+    parts[k] = !on(k);
+    props.onChange({ parts, draw: k !== 'plots' || props.state.draw });
+  };
+  return (
+    <Step title={tl('Show on the chart')}>
+      <div class="bt-chips" role="group" aria-label={tl('Show on the chart')}>
+        <For each={PARTS}>
+          {([k, label]) => (
+            <button aria-pressed={on(k)} classList={{ on: on(k) }} onClick={() => toggle(k)}>
+              {tl(label)}
+            </button>
+          )}
+        </For>
+      </div>
+    </Step>
   );
 }
 

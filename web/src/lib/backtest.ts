@@ -756,7 +756,7 @@ export function runOf(t: BacktestState, market: string, script: { source: string
   const source = t.source === 'rules' ? rulesSource(t.rules) : t.source === 'code' ? t.code : (script?.source ?? '');
   if (!source.trim()) return null;
   const name = t.source === 'rules' ? 'Rules' : t.source === 'code' ? 'Code' : (script?.name ?? 'Script');
-  return { name, source, inputs: t.source === 'rules' ? [] : [...t.inputs], settings: settingsOf(t.settings, market, Date.now()), draw: t.draw, funding: t.settings.funding, magnify: t.settings.magnify };
+  return { name, source, inputs: t.source === 'rules' ? [] : [...t.inputs], settings: settingsOf(t.settings, market, Date.now()), draw: t.draw, parts: t.parts, funding: t.settings.funding, magnify: t.settings.magnify };
 }
 
 /**

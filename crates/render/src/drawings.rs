@@ -1368,7 +1368,7 @@ fn extend(a: (f32, f32), b: (f32, f32), plot: Rect, left: bool, right: bool) -> 
 /// A fill's slim arrow, its tip at (x, y): up from below (`s` 1) or down from above (-1), 16 pixels long.
 pub(crate) fn fill_arrow(frame: &mut Frame, x: f32, y: f32, s: f32, color: Color) {
     frame.triangle((x, y), (x - 4.5, y + 7.0 * s), (x + 4.5, y + 7.0 * s), color);
-    stroke(frame, (x, y + 6.0 * s), (x, y + 16.0 * s), 1.5, color, Dash::Solid);
+    frame.smooth_line(x, y + 6.0 * s, x, y + 16.0 * s, 1.5, color);
 }
 
 fn stroke(frame: &mut Frame, a: (f32, f32), b: (f32, f32), width: f32, color: Color, dash: Dash) {

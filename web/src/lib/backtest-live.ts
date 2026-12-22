@@ -14,7 +14,7 @@ import { resultOf } from '../engine/backtest-report';
 import type { PoolData, PoolIn, PoolOut } from '../engine/backtest-worker';
 import { call, send } from '../engine/client';
 import type { InnerBars } from '../engine/formula';
-import { TRADE_SIZE, type BacktestResult, type ChartBars, type StrategyDrawing, type StrategyRun } from '../engine/protocol';
+import { TRADE_SIZE, type BacktestResult, type ChartBars, type ChartParts, type StrategyDrawing, type StrategyRun } from '../engine/protocol';
 import { fundingKnown, fundingRates, type FundingRates } from './funding';
 import { parseMarket } from './markets';
 import { orderNotice as notice } from './backtest';
@@ -221,8 +221,8 @@ export class LiveBacktest {
       result.reading = this.reading;
       result.funding = run.funding ? this.fundingState : 'off';
       result.settlements = funding?.time.length ?? 0;
-      const own: StrategyDrawing = { label: `Strategy · ${run.name}`, meta: out.meta, values: out.values };
-      const drawn = run.draw && trades.length > 0 ? { label: 'Trades', ...tradesDrawn(trades, bars) } : null;
+      const own: StrategyDrawing = { label: `Strategy · ${run.name}`, meta: run.parts.plots ? out.meta : 'pane\t0\n', values: out.values };
+      const drawn = run.draw && trades.length > 0 ? { label: 'Trades', ...tradesDrawn(trades, bars, run.parts) } : null;
       send({ t: 'strategyDrawing', id: this.sid, own, trades: drawn });
       this.show(result);
     });
@@ -297,21 +297,22 @@ export class LiveBacktest {
  * note beyond it (lib/trade-notes), and a dashed line from each entry to its
  * exit in the colour of how it went.
  */
-function tradesDrawn(trades: Float64Array, bars: ChartBars): { meta: string; values: Float64Array } {
+function tradesDrawn(trades: Float64Array, bars: ChartBars, parts: ChartParts): { meta: string; values: Float64Array } {
   const n = bars.time.length;
   const drawn = trades.subarray(Math.max(0, trades.length - DRAWN * TRADE_SIZE));
   const marks = new Float64Array(2 * n);
   const points: number[] = [];
   let rows = '';
-  for (let k = 0; k < drawn.length; k += TRADE_SIZE) {
+  for (let k = 0; parts.lines && k < drawn.length; k += TRADE_SIZE) {
     const t = drawn.subarray(k, k + TRADE_SIZE);
     rows += `line\t${t[13] === 0 ? GREY : t[9]! > 0 ? GREEN : RED}\t12\t1\t0\n`;
     points.push(t[1]!, t[3]!, t[4]!, t[6]!);
   }
-  for (const note of tradeNotes(drawn, n, bars.decimals)) {
+  for (const note of tradeNotes(drawn, n, bars.decimals, parts)) {
     // Past 1 a mark is an arrow, not a dot.
-    marks[(note.buy ? 0 : n) + note.bar] = 2;
-    rows += `label\t${note.pnl > 0 ? GREEN : RED}\t${note.buy ? GREEN : RED}\t${note.buy ? 1 : 0}\t${4 + Math.min(200, note.room)}\t1\t${note.lines.join('\x1f')}\n`;
+    if (parts.arrows) marks[(note.buy ? 0 : n) + note.bar] = 2;
+    if (note.lines.length === 0) continue;
+    rows += `label\t${note.pnl > 0 ? GREEN : RED}\t${note.buy ? GREEN : RED}\t${note.buy ? 1 : 0}\t${2 + 4 * Math.min(63, note.room)}\t1\t${note.lines.join('\x1f')}\n`;
     points.push(note.bar, (note.buy ? bars.low : bars.high)[note.bar]!);
   }
   const values = new Float64Array(2 * n + points.length);

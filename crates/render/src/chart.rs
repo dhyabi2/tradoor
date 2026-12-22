@@ -2684,13 +2684,15 @@ impl Chart {
         }
         for l in &art.labels {
             let note = l.size > 3;
-            let size = t.font_px * [0.8, 0.9, 1.0, 1.25, 0.9][usize::from(l.size.min(4))];
+            let size = t.font_px * [0.8, 0.9, 1.0, 1.25][usize::from(l.size & 3)];
             let lines: Vec<&str> = l.text.split('\n').collect();
             let widest = lines.iter().map(|s| s.chars().count()).max().unwrap_or(0) as f32;
-            let (pad_x, pad_y, gap, leading) = (5.0, 3.0, 7.0, size * 1.3);
+            let (pad_x, pad_y, gap, leading) = (5.0, 3.0, if note { 22.0 } else { 7.0 }, size * 1.3);
             let (w, h) = (widest * self.char_width * size / t.font_px + pad_x * 2.0, lines.len() as f32 * leading + pad_y * 2.0);
             let (px, py) = (x(l.x), y(l.y));
-            if note && (px < 0.0 || px > pane.plot.w || w > f32::from(l.size - 4) * self.time.bar_spacing as f32) {
+            let plot = pane.plot;
+            let seen = px >= plot.x && px <= plot.x + plot.w;
+            if note && (!seen || f64::from(w) > f64::from(l.size / 4) * self.time.bar_spacing) {
                 continue;
             }
             let (mut left, top) = match l.place {
@@ -2702,10 +2704,9 @@ impl Chart {
             };
             // Kept whole in the pane, moved along: one at a bar in view, and one at the newest bar or
             // past it, which would run off the right edge (the chart keeps little room after its bars).
-            let plot = pane.plot;
             let ahead = l.x >= newest;
             let was = left;
-            if (ahead || (px >= plot.x && px <= plot.x + plot.w)) && w + 4.0 < plot.w {
+            if (ahead || seen) && w + 4.0 < plot.w {
                 left = left.min(plot.x + plot.w - w - 2.0).max(plot.x + 2.0);
             }
             let moved = left != was;
@@ -2731,13 +2732,20 @@ impl Chart {
             } else {
                 t.text
             };
+            // A trade's note stands off its candles: the chart's background behind it, its words in bold.
+            if note {
+                f.rect(left, top, w, h, t.background.with_alpha(215));
+            }
             for (k, line) in lines.iter().enumerate() {
-                let ink = match line.as_bytes().first() {
-                    Some(b'@') if note => t.text,
-                    Some(b'+' | b'-') if note => Color::rgba(l.color),
+                let ink = match line.as_bytes()[..] {
+                    [b'@', ..] if note => t.background.contrast_text(),
+                    [b'+' | b'-', ..] if note => Color::rgba(l.color),
                     _ => ink,
                 };
                 f.text(left + w / 2.0, top + pad_y + leading * (k as f32 + 0.5), (*line).to_string(), ink, Align::Center, Baseline::Middle, size, None, Some(pane.plot));
+                if let Some(t) = f.texts.last_mut() {
+                    t.bold = note;
+                }
             }
         }
         if let (Some((down, across)), false) = (art.table, art.cells.is_empty()) {
@@ -3120,18 +3128,20 @@ impl Chart {
                     f.text(x, top + h / 2.0, m.text.clone(), color.ink(), Align::Center, Baseline::Middle, size, None, Some(pane.plot));
                     continue;
                 }
-                let (s, edge, baseline) = if m.above { (-1.0, pane.scale.y(c.high) as f32, Baseline::Bottom) } else { (1.0, pane.scale.y(c.low) as f32, Baseline::Top) };
-                let radius = if m.text.is_empty() { 5.0 } else { 2.5 };
-                let word = 8.0 + 2.0 * radius;
+                let (s, edge) = if m.above { (-1.0, pane.scale.y(c.high) as f32) } else { (1.0, pane.scale.y(c.low) as f32) };
                 if m.arrow {
-                    drawings::fill_arrow(f, x, edge + s * 4.0, s, color);
-                } else if m.hollow {
-                    f.ring(x, edge + s * (word - 5.0), radius, 1.5, color);
+                    drawings::fill_arrow(f, x, edge + 4.0 * s, s, color);
+                    continue;
+                }
+                let radius = if m.text.is_empty() { 5.0 } else { 2.5 };
+                let y = edge + s * (3.0 + 2.0 * radius);
+                if m.hollow {
+                    f.ring(x, y, radius, 1.5, color);
                 } else {
-                    f.circle(x, edge + s * (word - 5.0), radius, color);
+                    f.circle(x, y, radius, color);
                 }
                 if !m.text.is_empty() {
-                    f.text(x, edge + s * word, m.text.clone(), color, Align::Center, baseline, size, None, Some(pane.plot));
+                    f.text(x, y + 5.0 * s, m.text.clone(), color, Align::Center, if m.above { Baseline::Bottom } else { Baseline::Top }, size, None, Some(pane.plot));
                 }
             }
             if let Some(art) = study.art.as_ref() {
@@ -6307,17 +6317,18 @@ mod tests {
         values.extend([(n - 5) as f64, c.candles()[n - 5].low]);
         let (green, red) = (0x26a6_9aff_u32, 0xff4d_5fff_u32);
         let shown = |c: &mut Chart, bars: u8| {
-            let meta = format!("pane\t0\nmark\t0\t{green}\t\nlabel\t{red}\t{green}\t1\t{}\t1\t \x1fLong\x1f@45000.10\x1f-15.25\n", 4 + bars);
+            let meta = format!("pane\t0\nmark\t0\t{green}\t\nlabel\t{red}\t{green}\t1\t{}\t1\tLong\x1f@45000.10\x1f-15.25\n", 2 + 4 * bars);
             c.set_formula("bt-trades", "Trades", &meta, &values, false);
             c.render(1_800_000_000_000).texts.clone()
         };
-        let texts = shown(&mut c, 200);
+        let texts = shown(&mut c, 63);
         let of = |word: &str| texts.iter().find(|t| t.text == word).expect("written");
         assert_eq!((of("Long").color, of("-15.25").color), (Color::rgba(green), Color::rgba(red)));
-        assert_eq!(of("@45000.10").color, c.theme.text);
+        assert_eq!(of("@45000.10").color, c.theme.background.contrast_text());
+        assert!(of("Long").bold);
         assert!(of("Long").y < of("@45000.10").y && of("@45000.10").y < of("-15.25").y);
         assert!(c.formulas[0].markers[0].arrow);
-        assert!(shown(&mut c, 0).iter().all(|t| t.text != "Long"), "no room before the next one: the arrow alone");
+        assert!(shown(&mut c, 1).iter().all(|t| t.text != "Long"), "no room before the next one: the arrow alone");
     }
 
     #[test]

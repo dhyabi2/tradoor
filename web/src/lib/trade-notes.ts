@@ -4,13 +4,13 @@
  * next the other way is one arrow, named for the new trade: that the old one
  * closed goes without saying. Only an exit to no position says Close.
  */
-import { TRADE_SIZE } from '../engine/protocol';
+import { TRADE_SIZE, type ChartParts } from '../engine/protocol';
 
 export interface TradeNote {
   bar: number;
   /** Under the bar, pointing up; else over it, pointing down. */
   buy: boolean;
-  /** Top to bottom, a blank one where the arrow is. */
+  /** Top to bottom: the parts shown. */
   lines: string[];
   /** Of the trades it closed; NaN where it closed none. */
   pnl: number;
@@ -18,7 +18,7 @@ export interface TradeNote {
   room: number;
 }
 
-export function tradeNotes(trades: Float64Array, bars: number, decimals: number): TradeNote[] {
+export function tradeNotes(trades: Float64Array, bars: number, decimals: number, parts: ChartParts): TradeNote[] {
   const sides = [new Map<number, { title: string; price: number; pnl: number }>(), new Map<number, { title: string; price: number; pnl: number }>()];
   const at = (buy: boolean, bar: number) => {
     const side = sides[buy ? 0 : 1]!;
@@ -39,10 +39,10 @@ export function tradeNotes(trades: Float64Array, bars: number, decimals: number)
   return sides.flatMap((side, i) => {
     const list = [...side].sort((a, b) => a[0] - b[0]);
     return list.map(([bar, { title, price, pnl }], k) => {
-      const lines = [title, `@${price.toFixed(decimals)}`];
-      if (!Number.isNaN(pnl)) lines.push(`${pnl < 0 ? '-' : '+'}${Math.abs(pnl).toFixed(2)}`);
-      if (i === 0) lines.unshift(' ');
-      else lines.push(' ');
+      const lines: string[] = [];
+      if (parts.side) lines.push(title);
+      if (parts.price) lines.push(`@${price.toFixed(decimals)}`);
+      if (parts.pnl && !Number.isNaN(pnl)) lines.push(`${pnl < 0 ? '-' : '+'}${Math.abs(pnl).toFixed(2)}`);
       const room = Math.min(bar - (list[k - 1]?.[0] ?? Number.NEGATIVE_INFINITY), (list[k + 1]?.[0] ?? Number.POSITIVE_INFINITY) - bar);
       return { bar, buy: i === 0, lines, pnl, room };
     });

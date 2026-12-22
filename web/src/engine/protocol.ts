@@ -208,6 +208,16 @@ export type FormulaDescription =
   | { ok: true; ownPane: boolean; inputs: FormulaInput[]; plots: { kind: string; color: number | null; title: string }[]; marks: string[]; draws: boolean; strategy: boolean }
   | { ok: false; line: number; col: number; message: string };
 
+/** What of a strategy is drawn on the chart: its trades' arrows, their words, the lines from entry to exit, and its own plots. */
+export interface ChartParts {
+  arrows: boolean;
+  side: boolean;
+  price: boolean;
+  pnl: boolean;
+  lines: boolean;
+  plots: boolean;
+}
+
 /** A strategy backtested over a chart's bars (crates/frost-script strategy), as lib/backtest-live runs it. */
 export interface StrategyRun {
   /** The strategy tester's name for it, for the legend. */
@@ -218,6 +228,7 @@ export interface StrategyRun {
   settings: number[];
   /** Its trades drawn on the chart. */
   draw: boolean;
+  parts: ChartParts;
   /** A perpetual's funding paid while a position is held. */
   funding: boolean;
   /** A bar that reached both a stop and a target read from the lower timeframe's bars inside it. */

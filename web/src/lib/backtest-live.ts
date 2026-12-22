@@ -46,8 +46,6 @@ export const MOST_BARS = 100_000;
 
 const GREEN = 0x26a69aff;
 const RED = 0xff4d5fff;
-const BLUE = 0x2962ffff;
-const ORANGE = 0xff9800ff;
 const GREY = 0x787b86ff;
 
 // ---------------------------------------------------------------- the worker, shared by every chart's tester
@@ -294,13 +292,19 @@ export class LiveBacktest {
 
 /**
  * The trades as the chart draws them, on the price: an arrow where each was
- * entered and closed, as marks, and a dashed line from its entry to its exit
- * in the colour of how it went.
+ * entered and closed, as live fills have (under the bar for a buy, over it
+ * for a sell), and a dashed line from its entry to its exit in the colour of
+ * how it went.
  */
 function tradesDrawn(trades: Float64Array, n: number): { meta: string; values: Float64Array } {
   const count = trades.length / TRADE_SIZE;
   const from = Math.max(0, count - DRAWN);
   const marks = [new Float64Array(n), new Float64Array(n), new Float64Array(n), new Float64Array(n)];
+  // An arrow's place in its bar's column, from 1: a trade closed and the next opened on one bar stand one beyond the other.
+  const taken = [new Uint8Array(n), new Uint8Array(n)];
+  const put = (mark: number, above: number, bar: number) => {
+    if (bar >= 0 && bar < n && !marks[mark]![bar]) marks[mark]![bar] = ++taken[above]![bar]!;
+  };
   const lines: number[] = [];
   let rows = '';
   for (let k = from; k < count; k++) {
@@ -309,12 +313,12 @@ function tradesDrawn(trades: Float64Array, n: number): { meta: string; values: F
     const entryBar = t[1]!;
     const exitBar = t[4]!;
     const open = t[13] === 0;
-    if (entryBar >= 0 && entryBar < n) marks[long ? 0 : 1]![entryBar] = 1;
-    if (!open && exitBar >= 0 && exitBar < n) marks[long ? 2 : 3]![exitBar] = 1;
+    put(long ? 0 : 1, long ? 0 : 1, entryBar);
+    if (!open) put(long ? 2 : 3, long ? 1 : 0, exitBar);
     rows += `line\t${open ? GREY : t[9]! > 0 ? GREEN : RED}\t12\t1\t0\n`;
     lines.push(entryBar, t[3]!, exitBar, t[6]!);
   }
-  const meta = `pane\t0\nmark\t0\t${BLUE}\tLong\nmark\t1\t${ORANGE}\tShort\nmark\t1\t${GREY}\tClose\nmark\t0\t${GREY}\tClose\n${rows}`;
+  const meta = `pane\t0\narrow\t0\t${GREEN}\tLong\narrow\t1\t${RED}\tShort\narrow\t1\t${RED}\tClose\narrow\t0\t${GREEN}\tClose\n${rows}`;
   const all = new Float64Array(4 * n + lines.length);
   marks.forEach((m, i) => all.set(m, i * n));
   all.set(lines, 4 * n);

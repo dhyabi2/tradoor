@@ -1365,6 +1365,12 @@ fn extend(a: (f32, f32), b: (f32, f32), plot: Rect, left: bool, right: bool) -> 
     (if left { at(plot.x) } else { l }, if right { at(plot.right()) } else { r })
 }
 
+/// A fill's slim arrow, its tip at (x, y): up from below (`s` 1) or down from above (-1), 16 pixels long.
+pub(crate) fn fill_arrow(frame: &mut Frame, x: f32, y: f32, s: f32, color: Color) {
+    frame.triangle((x, y), (x - 4.5, y + 7.0 * s), (x + 4.5, y + 7.0 * s), color);
+    stroke(frame, (x, y + 6.0 * s), (x, y + 16.0 * s), 1.5, color, Dash::Solid);
+}
+
 fn stroke(frame: &mut Frame, a: (f32, f32), b: (f32, f32), width: f32, color: Color, dash: Dash) {
     match dash {
         Dash::Dashed => frame.smooth_dashed_line(a.0, a.1, b.0, b.1, width, color, 6.0, 4.0),
@@ -1683,9 +1689,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                             frame.triangle((x, y + 2.0 * s), (x - 6.5, y + 12.0 * s), (x + 6.5, y + 12.0 * s), c);
                         }
                         _ => {
-                            let s = if up { 1.0 } else { -1.0 };
-                            frame.triangle((x, y), (x - 4.5, y + 7.0 * s), (x + 4.5, y + 7.0 * s), c);
-                            stroke(frame, (x, y + 6.0 * s), (x, y + 16.0 * s), 1.5, c, Dash::Solid);
+                            fill_arrow(frame, x, y, if up { 1.0 } else { -1.0 }, c);
                         }
                     }
                 }

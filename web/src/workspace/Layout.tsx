@@ -118,6 +118,8 @@ function SplitView(props: { node: SplitNode }) {
   const sizes = () => live() ?? props.node.sizes;
 
   const startDrag = (index: number, e: PointerEvent) => {
+    // The main button alone: a right click (Ctrl + click on a Mac) opens a menu that keeps the release.
+    if (e.button || e.ctrlKey) return;
     e.preventDefault();
     const gutter = e.currentTarget as HTMLElement;
     gutter.setPointerCapture(e.pointerId);

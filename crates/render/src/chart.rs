@@ -1228,7 +1228,7 @@ impl Chart {
                     let key = FORMULA_FILLS[study.fills.len() % FORMULA_FILLS.len()];
                     study.fills.push(StudyFill { upper: a, lower: b, key, color: "#2962ff1f", crossed_key: key, crossed_color: "#2962ff1f", rgba: int(color) });
                 }
-                ["mark", above, color, text] => {
+                [kind @ ("mark" | "arrow"), above, color, text] => {
                     let Some(hits) = take(n) else { return };
                     // Its style by its place among the script's marks, not by how often those before it hit.
                     let plot = FORMULA_MARKS[marks.min(FORMULA_MARKS.len() - 1)];
@@ -1238,7 +1238,7 @@ impl Chart {
                         // The forming bar's too, past the closed ones, now that formulas run over it.
                         let Some(time) = self.bar(i).map(|b| b.time) else { continue };
                         if *hit != 0.0 {
-                            study.markers.push(StudyMarker { time, above: *above == "1", text: (*text).to_string(), tone, plot, hollow: false, price: None });
+                            study.markers.push(StudyMarker { time, above: *above == "1", text: (*text).to_string(), tone, plot, hollow: false, arrow: if *kind == "arrow" { *hit as u8 } else { 0 }, price: None });
                         }
                     }
                 }
@@ -3110,16 +3110,22 @@ impl Chart {
                     f.text(x, top + h / 2.0, m.text.clone(), color.ink(), Align::Center, Baseline::Middle, size, None, Some(pane.plot));
                     continue;
                 }
+                let (s, edge, baseline) = if m.above { (-1.0, pane.scale.y(c.high) as f32, Baseline::Bottom) } else { (1.0, pane.scale.y(c.low) as f32, Baseline::Top) };
                 let radius = if m.text.is_empty() { 5.0 } else { 2.5 };
-                let y = if m.above { pane.scale.y(c.high) as f32 - 3.0 - 2.0 * radius } else { pane.scale.y(c.low) as f32 + 3.0 + 2.0 * radius };
-                if m.hollow {
-                    f.ring(x, y, radius, 1.5, color);
+                let size = t.font_px - 1.0;
+                let mut word = 8.0 + 2.0 * radius;
+                if m.arrow > 0 {
+                    // Several on one bar stand in a column, as live fills do, each beyond the word before it.
+                    let out = f32::from(m.arrow - 1) * (size + 23.0);
+                    drawings::fill_arrow(f, x, edge + s * (out + 4.0), s, color);
+                    word = out + 22.0;
+                } else if m.hollow {
+                    f.ring(x, edge + s * (word - 5.0), radius, 1.5, color);
                 } else {
-                    f.circle(x, y, radius, color);
+                    f.circle(x, edge + s * (word - 5.0), radius, color);
                 }
                 if !m.text.is_empty() {
-                    let (gap, baseline) = if m.above { (-5.0, Baseline::Bottom) } else { (5.0, Baseline::Top) };
-                    f.text(x, y + gap, m.text.clone(), color, Align::Center, baseline, t.font_px - 1.0, None, Some(pane.plot));
+                    f.text(x, edge + s * word, m.text.clone(), color, Align::Center, baseline, size, None, Some(pane.plot));
                 }
             }
             if let Some(art) = study.art.as_ref() {
@@ -6284,6 +6290,21 @@ mod tests {
         let frame = c.render(1_800_000_000_000);
         let hello = frame.texts.iter().find(|t| t.text == "Hello edge").expect("the text drawn");
         assert!(hello.x > width - 200.0, "from the right edge: {} of {width}", hello.x);
+    }
+
+    #[test]
+    fn arrows_on_one_bar_stand_in_a_column_with_their_words() {
+        let mut c = chart();
+        let n = c.candles().len();
+        let hit = |place: f64| (0..n).map(move |i| if i == n - 5 { place } else { 0.0 });
+        // As a backtest that turns round draws it: the old trade closed and the new one opened, on one bar and side.
+        let values: Vec<f64> = hit(1.0).chain(hit(2.0)).chain(hit(1.0)).chain(hit(2.0)).collect();
+        let meta = "pane\t0\narrow\t1\t2\tClose\narrow\t1\t2\tShort\narrow\t0\t3\tShut\narrow\t0\t3\tLong\n";
+        c.set_formula("fx-bt", "Backtest", meta, &values, false);
+        let frame = c.render(1_800_000_000_000);
+        let y = |word: &str| frame.texts.iter().find(|t| t.text == word).expect("written").y;
+        assert!(y("Close") - y("Short") >= 30.0, "above the bar the second goes higher, past the first's word");
+        assert!(y("Long") - y("Shut") >= 30.0, "below it, lower");
     }
 
     #[test]

@@ -3,20 +3,20 @@
  * then `end` once, when it is released or the browser takes it away (a phone
  * scrolling, a dialog). Listens on the window unless told where. Gives back
  * how to stop early, for a panel closed mid-drag.
+ *
+ * The release can go unheard: a system menu opened by the press swallows it,
+ * and so does another window. An element told to listen that loses the
+ * pointer's capture has been let go, and so has a pointer that moves with no
+ * button down; without these a gutter stuck to every pointer that crossed it.
  */
 export function pointerDrag(move: (e: PointerEvent) => void, end?: () => void, on: EventTarget = window): () => void {
-  const moved = move as EventListener;
-  const stop = () => {
-    on.removeEventListener('pointermove', moved);
-    on.removeEventListener('pointerup', done);
-    on.removeEventListener('pointercancel', done);
-  };
-  const done = () => {
-    stop();
+  const stop = new AbortController();
+  const heard = (e: Event) => {
+    if (e.type === 'pointermove' && (e as PointerEvent).buttons) return move(e as PointerEvent);
+    if (e.type === 'lostpointercapture' && e.target !== on) return;
+    stop.abort();
     end?.();
   };
-  on.addEventListener('pointermove', moved);
-  on.addEventListener('pointerup', done);
-  on.addEventListener('pointercancel', done);
-  return stop;
+  for (const type of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) on.addEventListener(type, heard, stop);
+  return () => stop.abort();
 }

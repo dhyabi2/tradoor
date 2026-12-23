@@ -84,6 +84,13 @@ pub async fn confirm(pool: &deadpool_postgres::Pool, code: &str, user: i64, chat
     let (mode, session_hash): (String, Option<String>) = (row.get(3), row.get(4));
     let subject = user.to_string();
     if mode == "link" {
+        // The session that asked must still be this account's: one signed out since adds no key
+        // to it, and its code is spent. Held until the key is in, so a sign-out waits for it.
+        if tx.query_opt("SELECT 1 FROM account_session WHERE token_hash = $1 AND owner = $2 FOR SHARE", &[&session_hash, &asker]).await?.is_none() {
+            tx.execute("DELETE FROM account_signin WHERE code = $1", &[&code]).await?;
+            tx.commit().await?;
+            return Ok(None);
+        }
         let held: Option<String> = tx.query_opt("SELECT owner FROM account WHERE provider = 'telegram' AND subject = $1", &[&subject]).await?.map(|r| r.get(0));
         let outcome = match held {
             Some(other) if other != asker => {
@@ -495,6 +502,48 @@ mod tests {
             Some(Confirmed::SignedIn(owner)) => Some(owner),
             _ => None,
         }
+    }
+
+    /// On the scenarios' database, which CI has.
+    #[tokio::test]
+    async fn a_link_code_adds_no_key_once_the_session_that_asked_is_signed_out() {
+        let Some(pool) = crate::training::scenarios::database().await else { return };
+        let owner = format!("link-test-{}", now_ms());
+        let user = now_ms();
+        let client = pool.get().await.unwrap();
+        client.execute("INSERT INTO account (provider, subject, owner, name, since) VALUES ('discord', $1, $1, 'dee', 0)", &[&owner]).await.unwrap();
+        let sessions = crate::session::Sessions::load(pool.clone()).await.unwrap();
+        let asked = |token: String| {
+            let (pool, owner) = (pool.clone(), owner.clone());
+            async move { mint(&pool, &owner, 0, None, Some(&crate::session::hash(&token))).await.unwrap() }
+        };
+        let keys = || async { client.query_one("SELECT count(*) FROM account WHERE owner = $1 AND provider = 'telegram'", &[&owner]).await.unwrap().get::<_, i64>(0) };
+        let chats = || async { client.query_one("SELECT count(*) FROM telegram_chat WHERE owner = $1", &[&owner]).await.unwrap().get::<_, i64>(0) };
+
+        // Asked for from a session, then every browser signed out: the code is worth nothing.
+        let code = asked(sessions.open(&owner, "discord", None, None).await.unwrap()).await;
+        assert!(opened(&pool, &code, user).await.unwrap().is_some());
+        sessions.close_all(&owner).await.unwrap();
+        assert!(confirm(&pool, &code, user, user, Some("thief")).await.unwrap().is_none());
+        assert_eq!((keys().await, chats().await), (0, 0), "no key and no chat");
+        assert_eq!(collect(&pool, &code, &owner).await.unwrap(), Collected::Gone, "and it is spent");
+
+        // Another account's live session is not this one's.
+        let other = sessions.open("link-test-other", "discord", None, None).await.unwrap();
+        let code = asked(other).await;
+        assert!(opened(&pool, &code, user).await.unwrap().is_some());
+        assert!(confirm(&pool, &code, user, user, None).await.unwrap().is_none());
+
+        // From a session still open, it links.
+        let code = asked(sessions.open(&owner, "discord", None, None).await.unwrap()).await;
+        assert!(opened(&pool, &code, user).await.unwrap().is_some());
+        assert!(matches!(confirm(&pool, &code, user, user, Some("dee")).await.unwrap(), Some(Confirmed::Linked)));
+        assert_eq!((keys().await, chats().await), (1, 1));
+        assert_eq!(collect(&pool, &code, &owner).await.unwrap(), Collected::Linked(json!({ "state": "linked" })));
+
+        client.execute("DELETE FROM account_session WHERE owner = ANY($1)", &[&vec![owner.as_str(), "link-test-other"]]).await.unwrap();
+        client.execute("DELETE FROM telegram_chat WHERE owner = $1", &[&owner]).await.unwrap();
+        client.execute("DELETE FROM account WHERE owner = $1", &[&owner]).await.unwrap();
     }
 
     /// Needs a Postgres at DATABASE_URL with the schema applied; run with

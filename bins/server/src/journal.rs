@@ -59,6 +59,10 @@ const TRADES_PER_ROUND: i64 = 500;
 const PAGES_PER_ROUND: usize = 10;
 /// Trades one browser keeps.
 const MAX_PER_OWNER: i64 = 50_000;
+/// What the fills of one account's synced trades may take together, as stored.
+const MAX_FILL_BYTES: i64 = 64 << 20;
+/// Weekly reviews one account may keep: ten years of them.
+const MAX_REVIEWS: i64 = 520;
 const MAX_TEXT: usize = 4_000;
 
 /// The figures a position's settings fall back on, as the chart draws them
@@ -908,14 +912,35 @@ pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body):
     }
     let client = state.pool.get().await?;
     account_only(&client, &owner).await?;
+    let (written, left) = keep_synced(&client, &owner, list, MAX_PER_OWNER).await?;
+    Ok(Json(json!({ "synced": written, "left": left })))
+}
+
+/// The trades of a sync written down or brought up to date, and how many new
+/// ones there was no room for: an account keeps `most` at most, those taken out
+/// counted too, as each stays as a row that keeps it out.
+async fn keep_synced(client: &tokio_postgres::Client, owner: &str, list: &[Value], most: i64) -> ApiResult<(usize, usize)> {
     let now = now_ms();
     // The ones taken out of the journal stay out.
     let skip: std::collections::HashSet<String> = client.query("SELECT source FROM journal_skip WHERE owner = $1", &[&owner]).await?.iter().map(|r| r.get(0)).collect();
-    let mut written = 0;
+    let held = client.query_one("SELECT count(*), COALESCE(sum(pg_column_size(fills)), 0)::bigint FROM journal_trade WHERE owner = $1", &[&owner]).await?;
+    if held.get::<_, i64>(1) >= MAX_FILL_BYTES {
+        return Err(ApiError::bad_request("this journal holds as many fills as it may"));
+    }
+    let mut room = most - held.get::<_, i64>(0) - skip.len() as i64;
+    let sources: Vec<&str> = list.iter().filter_map(|t| t.get("source")?.as_str()).map(str::trim).collect();
+    let mut known: std::collections::HashSet<String> =
+        client.query("SELECT source FROM journal_trade WHERE owner = $1 AND source = ANY($2)", &[&owner, &sources]).await?.iter().map(|r| r.get(0)).collect();
+    let (mut written, mut left) = (0, 0);
     for t in list {
         let b = t.as_object().ok_or_else(|| ApiError::bad_request("each trade must be a JSON object"))?;
         let source = short_text(b, "source")?.filter(|s| !s.is_empty() && s.len() <= 200).ok_or_else(|| ApiError::bad_request("source is required"))?;
         if skip.contains(&source) {
+            continue;
+        }
+        let fresh = !known.contains(&source);
+        if fresh && room <= 0 {
+            left += 1;
             continue;
         }
         let market = b.get("market").and_then(Value::as_str).and_then(MarketRef::parse).ok_or_else(|| ApiError::bad_request("market must be venue:SYMBOL"))?.to_string();
@@ -962,8 +987,12 @@ pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body):
             )
             .await?;
         written += 1;
+        if fresh {
+            room -= 1;
+            known.insert(source);
+        }
     }
-    Ok(Json(json!({ "synced": written })))
+    Ok((written, left))
 }
 
 /// Fills a synced trade's rows may hold: a trip's, merged a minute and a kind (trade/trips).
@@ -1202,14 +1231,24 @@ pub async fn save_review(State(state): State<AppState>, headers: HeaderMap, Path
     let now = now_ms();
     let client = state.pool.get().await?;
     account_only(&client, &owner).await?;
-    client
+    if !keep_review(&client, &owner, &week, &Value::Object(answers.clone()), now, MAX_REVIEWS).await? {
+        return Err(ApiError::bad_request(format!("an account may keep at most {MAX_REVIEWS} weekly reviews")));
+    }
+    Ok(Json(json!({ "week": week, "savedAt": now })))
+}
+
+/// A week's review written down: false where it is a new one and `most` others are held.
+async fn keep_review(client: &tokio_postgres::Client, owner: &str, week: &str, answers: &Value, now: i64, most: i64) -> ApiResult<bool> {
+    let n = client
         .execute(
-            "INSERT INTO journal_review (owner, week, answers, saved_at) VALUES ($1, $2, $3, $4)
+            "INSERT INTO journal_review (owner, week, answers, saved_at)
+             SELECT $1::text, $2::text, $3::jsonb, $4::bigint
+             WHERE (SELECT count(*) FROM journal_review WHERE owner = $1) < $5 OR EXISTS (SELECT 1 FROM journal_review WHERE owner = $1 AND week = $2)
              ON CONFLICT (owner, week) DO UPDATE SET answers = EXCLUDED.answers, saved_at = EXCLUDED.saved_at",
-            &[&owner, &week, &Value::Object(answers.clone()), &now],
+            &[&owner, &week, &answers, &now, &most],
         )
         .await?;
-    Ok(Json(json!({ "week": week, "savedAt": now })))
+    Ok(n > 0)
 }
 
 #[cfg(test)]
@@ -1224,6 +1263,37 @@ mod tests {
 
     fn bar(t: i64, h: f64, l: f64) -> Candle {
         candle(t, (h + l) / 2.0, h, l, (h + l) / 2.0)
+    }
+
+    /// On the scenarios' database, which CI has.
+    #[tokio::test]
+    async fn a_full_journal_keeps_its_trades_up_to_date_and_takes_no_more() {
+        let Some(pool) = crate::training::scenarios::database().await else { return };
+        let owner = format!("journal-test-{}", now_ms());
+        let client = pool.get().await.unwrap();
+        let trades = |n: std::ops::Range<i64>, qty: f64| n.map(|i| json!({ "source": format!("gate:{i}"), "market": "binance-perp:BTCUSDT", "side": "long", "entry": 100, "qty": qty, "openedAt": i })).collect::<Vec<_>>();
+        assert_eq!(keep_synced(&client, &owner, &trades(0..5, 1.0), 3).await.unwrap(), (3, 2), "as many as there is room for");
+        assert_eq!(keep_synced(&client, &owner, &trades(0..5, 2.0), 3).await.unwrap(), (3, 2), "those held are still brought up to date");
+        let sizes: Vec<f64> = client.query("SELECT qty FROM journal_trade WHERE owner = $1", &[&owner]).await.unwrap().iter().map(|r| r.get(0)).collect();
+        assert_eq!(sizes, [2.0, 2.0, 2.0]);
+        // One taken out keeps its place, or taking out and syncing again would never end.
+        client.execute("DELETE FROM journal_trade WHERE owner = $1 AND source = 'gate:0'", &[&owner]).await.unwrap();
+        client.execute("INSERT INTO journal_skip (owner, source, at) VALUES ($1, 'gate:0', 0)", &[&owner]).await.unwrap();
+        assert_eq!(keep_synced(&client, &owner, &trades(0..5, 2.0), 3).await.unwrap(), (2, 2));
+        assert_eq!(keep_synced(&client, &owner, &trades(0..5, 2.0), 4).await.unwrap(), (3, 1), "room for one more is one more");
+        // The same trade twice in one call is one.
+        assert_eq!(keep_synced(&client, &owner, &[trades(7..8, 1.0), trades(7..8, 1.0), trades(8..9, 1.0)].concat(), 5).await.unwrap(), (2, 1));
+
+        let answers = json!({ "q1": "held to the plan" });
+        assert!(keep_review(&client, &owner, "2026-W50", &answers, 1, 2).await.unwrap());
+        assert!(keep_review(&client, &owner, "2026-W51", &answers, 1, 2).await.unwrap());
+        assert!(!keep_review(&client, &owner, "2026-W52", &answers, 1, 2).await.unwrap(), "no room for a third");
+        assert!(keep_review(&client, &owner, "2026-W51", &answers, 9, 2).await.unwrap(), "one held is still written over");
+        let saved: Vec<i64> = client.query("SELECT saved_at FROM journal_review WHERE owner = $1 ORDER BY week", &[&owner]).await.unwrap().iter().map(|r| r.get(0)).collect();
+        assert_eq!(saved, [1, 9]);
+        for table in ["journal_trade", "journal_skip", "journal_review"] {
+            client.execute(&format!("DELETE FROM {table} WHERE owner = $1"), &[&owner]).await.unwrap();
+        }
     }
 
     #[test]

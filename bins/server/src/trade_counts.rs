@@ -4,6 +4,8 @@
 //! own account, never its address or key. A fill is a row once, however often
 //! it is sent.
 
+use std::collections::HashSet;
+
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
@@ -21,6 +23,10 @@ const VENUES: [&str; 4] = ["hyperliquid", "lighter", "bitget", "gate"];
 const NETWORKS: [&str; 1] = ["mainnet"];
 const MAX_ACCOUNTS: usize = 50;
 const MAX_FILLS: usize = 2_000;
+/// Exchange accounts one tradoor account may have counted, those taken out with them.
+const MAX_HELD: usize = 200;
+/// Fills counted from one tradoor account, ever: years of a busy one, some 125 MB.
+const MAX_SENT: i64 = 500_000;
 /// The days of volume the status page shows.
 const DAYS: i64 = 30;
 
@@ -94,14 +100,34 @@ pub async fn report(State(state): State<AppState>, headers: HeaderMap, Json(body
     if body.accounts.len() > MAX_ACCOUNTS || body.fills.len() > MAX_FILLS {
         return Err(ApiError::bad_request(format!("at most {MAX_ACCOUNTS} accounts and {MAX_FILLS} fills a call")));
     }
-    let now = now_ms();
-    let client = state.pool.get().await?;
+    let mut client = state.pool.get().await?;
+    let added = keep(&mut client, &who, &body, now_ms(), MAX_HELD, MAX_SENT).await?;
+    Ok(Json(json!({ "added": added })))
+}
+
+/// The accounts and fills written down, all or none, as many as `most_held` and
+/// `most_sent` leave room for: the rest are passed over, the accounts already
+/// counted still seen. How many fills were new.
+async fn keep(client: &mut tokio_postgres::Client, who: &str, body: &Counts, now: i64, most_held: usize, most_sent: i64) -> ApiResult<i64> {
+    let client = client.transaction().await?;
+    // One send of an account at a time: two tabs send the same fills, and would wait on each other's.
+    client.execute("SELECT pg_advisory_xact_lock(hashtext('trade_counts'), hashtext($1))", &[&who]).await?;
+    let mut held: HashSet<String> = client
+        .query("SELECT venue || ':' || network || ':' || account FROM trade_account WHERE owner = $1", &[&who])
+        .await?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
     let mut kept = Vec::with_capacity(body.accounts.len());
     for a in &body.accounts {
         if !place(&a.venue, &a.network)? {
             continue;
         }
         let account = hashed(&a.venue, &a.network, &a.account)?;
+        let key = format!("{}:{}:{account}", a.venue, a.network);
+        if !held.contains(&key) && held.len() >= most_held {
+            continue;
+        }
         client
             .execute(
                 "INSERT INTO trade_account (venue, network, account, owner, first_seen, last_seen) VALUES ($1, $2, $3, $4, $5, $5)
@@ -109,7 +135,8 @@ pub async fn report(State(state): State<AppState>, headers: HeaderMap, Json(body
                 &[&a.venue, &a.network, &account, &who, &now],
             )
             .await?;
-        kept.push(format!("{}:{}:{account}", a.venue, a.network));
+        held.insert(key.clone());
+        kept.push(key);
     }
     if body.all {
         client
@@ -119,8 +146,12 @@ pub async fn report(State(state): State<AppState>, headers: HeaderMap, Json(body
             )
             .await?;
     }
+    let sent: i64 = client.query_opt("SELECT fills FROM trade_sent WHERE owner = $1", &[&who]).await?.map_or(0, |r| r.get(0));
     let mut added = 0;
     for f in &body.fills {
+        if sent + added >= most_sent {
+            break;
+        }
         if !place(&f.venue, &f.network)? || !fill_ok(f, now) {
             continue;
         }
@@ -131,9 +162,18 @@ pub async fn report(State(state): State<AppState>, headers: HeaderMap, Json(body
                  ON CONFLICT DO NOTHING",
                 &[&f.venue, &f.network, &account, &f.tid, &f.at, &f.notional, &f.fee, &f.taker],
             )
-            .await?;
+            .await? as i64;
     }
-    Ok(Json(json!({ "added": added })))
+    if added > 0 {
+        client
+            .execute("INSERT INTO trade_sent (owner, fills) VALUES ($1, $2) ON CONFLICT (owner) DO UPDATE SET fills = trade_sent.fills + EXCLUDED.fills", &[&who, &added])
+            .await?;
+        if sent + added >= most_sent {
+            tracing::warn!(owner = crate::api::short_owner(who), fills = sent + added, "trade counts: no more fills are counted from this account");
+        }
+    }
+    client.commit().await?;
+    Ok(added)
 }
 
 /// The days asked for: `from` and `to`, each a UTC day's start in ms, both days counted.
@@ -255,6 +295,49 @@ mod tests {
         assert_eq!(h, hashed("hyperliquid", "mainnet", "0xabcdef").unwrap(), "addresses are matched without case");
         assert_ne!(h, hashed("hyperliquid", "testnet", "0xabcdef").unwrap());
         assert!(hashed("gate", "mainnet", "").is_err());
+    }
+
+    /// On the scenarios' database, which CI has.
+    #[tokio::test]
+    async fn one_account_fills_no_more_than_its_room() {
+        let Some(pool) = crate::training::scenarios::database().await else { return };
+        let now = now_ms();
+        let who = format!("counts-test-{now}");
+        let mut client = pool.get().await.unwrap();
+        let account = |n: usize| Account { venue: "gate".into(), network: "mainnet".into(), account: format!("{now}-{n}") };
+        let fills = |from: usize, to: usize| (from..to).map(|n| Fill { account: format!("{now}-0"), ..fill(&n.to_string(), now, 10.0) }).collect::<Vec<_>>();
+        let counts = |accounts, fills| Counts { accounts, all: false, fills };
+
+        // Five fills are the most, two accounts: a third is passed over and the two still seen.
+        assert_eq!(keep(&mut client, &who, &counts((0..3).map(account).collect(), fills(0, 3)), now, 2, 5).await.unwrap(), 3);
+        assert_eq!(keep(&mut client, &who, &counts((0..3).map(account).collect(), fills(0, 4)), now + 1, 2, 5).await.unwrap(), 1, "one sent again is a row once");
+        assert_eq!(keep(&mut client, &who, &counts(vec![], fills(4, 100)), now, 2, 5).await.unwrap(), 1);
+        assert_eq!(keep(&mut client, &who, &counts(vec![], fills(100, 200)), now, 2, 5).await.unwrap(), 0, "full");
+        let seen: Vec<i64> = client.query("SELECT last_seen FROM trade_account WHERE owner = $1", &[&who]).await.unwrap().iter().map(|r| r.get(0)).collect();
+        assert_eq!(seen, [now + 1, now + 1]);
+
+        // Two tabs sending at once, in opposite orders: each fill once, and no more than there is room for.
+        let both = format!("{who}-tabs");
+        let mut second = pool.get().await.unwrap();
+        let (there, mut back) = (fills(300, 700), fills(300, 700));
+        back.reverse();
+        let (there, back) = (counts(vec![], there), counts(vec![], back));
+        let (a, b) = tokio::join!(keep(&mut client, &both, &there, now, 2, 450), keep(&mut second, &both, &back, now, 2, 450));
+        assert_eq!(a.unwrap() + b.unwrap(), 400);
+        client.execute("DELETE FROM trade_fill WHERE tid::int >= 300 AND account = $1", &[&hashed("gate", "mainnet", &format!("{now}-0")).unwrap()]).await.unwrap();
+
+        // One bad row leaves nothing behind, so none goes uncounted.
+        let other = format!("{who}-b");
+        let mut bad = fills(200, 210);
+        bad.push(Fill { venue: "nowhere".into(), ..fill("x", now, 1.0) });
+        assert!(keep(&mut client, &other, &counts(vec![], bad), now, 2, 50).await.is_err());
+        let hash = hashed("gate", "mainnet", &format!("{now}-0")).unwrap();
+        let rows: i64 = client.query_one("SELECT count(*) FROM trade_fill WHERE account = $1", &[&hash]).await.unwrap().get(0);
+        assert_eq!(rows, 5);
+
+        client.execute("DELETE FROM trade_fill WHERE account = $1", &[&hash]).await.unwrap();
+        client.execute("DELETE FROM trade_account WHERE owner = $1", &[&who]).await.unwrap();
+        client.execute("DELETE FROM trade_sent WHERE owner = ANY($1)", &[&vec![&who, &both]]).await.unwrap();
     }
 
     #[test]

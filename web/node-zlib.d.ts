@@ -12,3 +12,7 @@ declare module 'node:fs' {
   export function readdirSync(path: string): string[];
   export function statSync(path: string): { isDirectory(): boolean };
 }
+
+declare module 'node:crypto' {
+  export function createHash(algorithm: string): { update(data: Uint8Array): { digest(encoding: 'hex'): string } };
+}

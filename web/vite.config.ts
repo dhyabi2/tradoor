@@ -19,7 +19,7 @@ const version = /^version = "(.+)"$/m.exec(new TextDecoder().decode(readFileSync
 
 export default defineConfig({
   define: { 'import.meta.env.VERSION': JSON.stringify(version) },
-  plugins: [solid(), site(), loadedAlready(), preload(), compress(), scriptVersions()],
+  plugins: [solid(), site(), loadedAlready(), preload(), scriptVersions(), compress()],
   // Typed by hand in hover-only.ts (postcss is Vite's, not ours): the same plugin shape PostCSS takes.
   css: { postcss: { plugins: [hoverOnly() as never] } },
   server: {

@@ -534,10 +534,34 @@ pub struct Ask {
 /// one bar asks the same of a minute, so one reading serves them all — and when
 /// it was last asked for, so one nobody wants any more goes.
 type Key = (String, i64, bool, i64, i64);
-type Sent = Arc<tokio::sync::Mutex<Option<Answer>>>;
-static SENT: OnceLock<std::sync::Mutex<HashMap<Key, (std::time::Instant, Sent)>>> = OnceLock::new();
+type Slot = Arc<tokio::sync::Mutex<Option<Answer>>>;
+struct Sent {
+    used: std::time::Instant,
+    /// What its answer takes, once there is one.
+    bytes: usize,
+    slot: Slot,
+}
+static SENT: OnceLock<std::sync::Mutex<HashMap<Key, Sent>>> = OnceLock::new();
 /// How long a history as sent stands: the bar still forming moves, slowly.
 const FRESH: Duration = Duration::from_secs(60);
+/// The most kept at once, by count and by size together. One of a thousand bars is
+/// several megabytes and anyone may ask for one of their own (another start, another
+/// grouping), so past this the ones longest unasked go.
+const SENT_KEPT: usize = 500;
+const SENT_BYTES: usize = 64 << 20;
+/// Histories worked out at once, whoever asks: each unpacks a lot more than it answers.
+static READING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+/// How long one waits for its turn before it is told to ask again.
+const TURN: Duration = Duration::from_secs(20);
+
+/// Lets go of the histories longest unasked until what is left fits.
+fn trim(sent: &mut HashMap<Key, Sent>, most: usize, most_bytes: usize) {
+    let mut bytes: usize = sent.values().map(|s| s.bytes).sum();
+    while sent.len() > most || bytes > most_bytes {
+        let Some(key) = sent.iter().min_by_key(|(_, s)| s.used).map(|(k, _)| k.clone()) else { return };
+        bytes -= sent.remove(&key).map_or(0, |s| s.bytes);
+    }
+}
 
 /// `GET /api/footprint/history?market=&from=&to=&bar=`: the hours in that
 /// span added up into bars, their levels grouped onto one grid — with each
@@ -561,12 +585,16 @@ pub async fn history(State(state): State<AppState>, headers: HeaderMap, Query(as
         let body = read(&state, &ask.market, tick, ask.bar, usd, ticks, from, to).await?;
         return Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body).into_response());
     }
+    let kept = || SENT.get_or_init(Default::default).lock().map_err(|_| ApiError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "the history cache is poisoned".into()));
+    let key: Key = (ask.market.clone(), ask.bar, usd, ticks, from);
     let slot = {
-        let mut sent = SENT.get_or_init(Default::default).lock().map_err(|_| ApiError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "the history cache is poisoned".into()))?;
-        sent.retain(|_, (used, _)| used.elapsed() < 10 * FRESH);
-        let entry = sent.entry((ask.market.clone(), ask.bar, usd, ticks, from)).or_insert_with(|| (std::time::Instant::now(), Sent::default()));
-        entry.0 = std::time::Instant::now();
-        entry.1.clone()
+        let mut sent = kept()?;
+        sent.retain(|_, s| s.used.elapsed() < 10 * FRESH);
+        let entry = sent.entry(key.clone()).or_insert_with(|| Sent { used: std::time::Instant::now(), bytes: 0, slot: Slot::default() });
+        entry.used = std::time::Instant::now();
+        let slot = entry.slot.clone();
+        trim(&mut sent, SENT_KEPT, SENT_BYTES);
+        slot
     };
     let mut held = slot.lock().await;
     if let Some(answer) = held.as_ref().filter(|a| a.at.elapsed() < FRESH) {
@@ -575,6 +603,13 @@ pub async fn history(State(state): State<AppState>, headers: HeaderMap, Query(as
     let body = read(&state, &ask.market, tick, ask.bar, usd, ticks, from, now).await?;
     let answer = Answer::new(body);
     *held = Some(answer.clone());
+    // Counted where it is still kept: let go of meanwhile, it is this answer's alone.
+    let mut sent = kept()?;
+    if let Some(s) = sent.get_mut(&key).filter(|s| Arc::ptr_eq(&s.slot, &slot)) {
+        s.bytes = answer.bytes();
+        trim(&mut sent, SENT_KEPT, SENT_BYTES);
+    }
+    drop(sent);
     Ok(answer.send(&headers))
 }
 
@@ -585,6 +620,8 @@ type HeldHour = (i64, Vec<u8>, [f64; 4]);
 /// the asking of the database is done off the threads that answer everyone else.
 #[allow(clippy::too_many_arguments)]
 async fn read(state: &AppState, market: &str, tick: f64, bar_ms: i64, usd: bool, ticks: i64, from: i64, to: i64) -> ApiResult<Vec<u8>> {
+    let busy = || ApiError(axum::http::StatusCode::SERVICE_UNAVAILABLE, "many histories are being read just now: ask again in a moment".into());
+    let _turn = tokio::time::timeout(TURN, READING.acquire()).await.map_err(|_| busy())?.map_err(|_| busy())?;
     let client = state.pool.get().await?;
     let hours = client
         .query(
@@ -756,6 +793,34 @@ fn days_in(y: i32, m: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn histories_kept_have_a_bound_and_the_longest_unasked_go_first() {
+        let t0 = std::time::Instant::now();
+        let mut sent: HashMap<Key, Sent> = HashMap::new();
+        // Anyone may ask for a grouping of their own: each is another to keep.
+        for ticks in 1..=1_000 {
+            let key = ("binance-perp:BTCUSDT".to_string(), HOUR, false, ticks, 0);
+            sent.insert(key, Sent { used: t0 + Duration::from_secs(ticks as u64), bytes: 6 << 20, slot: Slot::default() });
+            trim(&mut sent, SENT_KEPT, SENT_BYTES);
+            assert!(sent.values().map(|s| s.bytes).sum::<usize>() <= SENT_BYTES);
+        }
+        let mut left: Vec<i64> = sent.keys().map(|k| k.3).collect();
+        left.sort_unstable();
+        assert_eq!(left, (991..=1_000).collect::<Vec<_>>(), "ten of six megabytes, the last asked for");
+        // Slots whose answer has not come weigh nothing yet, and are held to a count.
+        sent.clear();
+        for ticks in 0..1_000 {
+            sent.insert((String::new(), HOUR, false, ticks, 0), Sent { used: t0 + Duration::from_secs(ticks as u64), bytes: 0, slot: Slot::default() });
+        }
+        trim(&mut sent, SENT_KEPT, SENT_BYTES);
+        assert_eq!((sent.len(), sent.keys().map(|k| k.3).min()), (SENT_KEPT, Some(500)));
+        // One larger than all there is room for is sent and not kept.
+        sent.clear();
+        sent.insert((String::new(), HOUR, false, 0, 0), Sent { used: t0, bytes: SENT_BYTES + 1, slot: Slot::default() });
+        trim(&mut sent, SENT_KEPT, SENT_BYTES);
+        assert!(sent.is_empty());
+    }
 
     #[test]
     fn days_are_read_and_written_as_the_calendar_has_them() {

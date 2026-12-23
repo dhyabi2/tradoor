@@ -397,6 +397,11 @@ impl Answer {
         Self { at: Instant::now(), plain: plain.into(), gzip: gzip.into(), brotli: brotli.into() }
     }
 
+    /// What it takes to keep, its three forms together.
+    pub(crate) fn bytes(&self) -> usize {
+        self.plain.len() + self.gzip.len() + self.brotli.len()
+    }
+
     /// The best the asker takes: brotli, gzip, or as it is.
     pub(crate) fn send(self, headers: &axum::http::HeaderMap) -> axum::response::Response {
         use axum::http::header;

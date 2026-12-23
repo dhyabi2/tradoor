@@ -914,7 +914,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .wl-ghost { position: fixed; z-index: 60; padding: 2px 8px; font-size: .6875rem; font-weight: 600; color: var(--text); background: var(--surface-3); border: 1px solid var(--border); box-shadow: 0 4px 14px #0008; pointer-events: none; white-space: nowrap; }
 .wl-menu { z-index: 70; }
 .wl-flags { display: flex; gap: 6px; padding: 6px 8px; }
-.menu .wl-flags button.swatch { width: 14px; height: 14px; padding: 0; border-radius: 50%; background: var(--flag); outline-offset: 2px; }
+.menu .wl-flags button.swatch { width: 14px; height: 14px; min-height: 0; padding: 0; border-radius: 50%; background: var(--flag); outline-offset: 2px; }
 .menu .wl-flags button.swatch:hover, .menu .wl-flags button.swatch.on { outline: 2px solid var(--flag); background: var(--flag); }
 /* Too narrow for all of them: the volume goes first, then what kind of market it is, then the change in price. */
 @container (max-width: 360px) { .wl:has(.wl-head > .chg) :is(.vol, .kind) { display: none; } .wl .chg { flex-basis: 54px; } .wl:has(.wl-head > .chg) .sym { gap: 4px; } }
@@ -1570,6 +1570,8 @@ table.venues tr.off td { color: var(--dim); }
 .al-form-title { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .al-form label { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: center; gap: 6px; color: var(--muted); }
 .al-form input, .al-form select { min-width: 0; padding: 3px 6px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); outline: none; }
+/* As tall as its text: the 18px a select has elsewhere cut it off inside this padding. */
+.al-form select { height: auto; }
 .al-form input:focus, .al-form select:focus { border-color: var(--primary); }
 .al-form-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .al-kind { display: inline-flex; margin-left: auto; border: 1px solid var(--border); }

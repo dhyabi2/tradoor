@@ -15,6 +15,7 @@
 import { batch, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { pointerDrag } from '../lib/drag';
 import { createStore } from 'solid-js/store';
+import { Portal } from 'solid-js/web';
 import { mobile, setOverlay } from '../app/ui';
 import { call } from '../engine/client';
 import { dayOf, lastOf, watchDay, type Day } from '../lib/day-feed';
@@ -465,76 +466,79 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
           </div>
         )}
       </Show>
-      <Show when={colMenu()}>
-        {(m) => (
-          <div class="menu wl-menu" role="menu" style={{ position: 'fixed', left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
-            <For each={WL_COLS}>
-              {(c) => (
-                <button role="menuitemcheckbox" aria-checked={cols().includes(c)} onClick={() => toggleCol(c)}>
-                  {tl(COL[c].name)}
-                  <Show when={cols().includes(c)}>
-                    <Icon name="check" size={12} />
-                  </Show>
-                </button>
-              )}
-            </For>
-          </div>
-        )}
-      </Show>
-      <Show when={menu()}>
-        {(m) => {
-          const item = m().item;
-          const at = item === null ? items().length : items().indexOf(item);
-          const anyFlag = Object.keys(flags()).length > 0;
-          return (
-            <div class="menu wl-menu" style={{ position: 'fixed', left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
-              <Show when={item !== null && !isSection(item)}>
-                <div class="wl-flags">
-                  <For each={FLAGS}>
-                    {(c) => (
-                      <button
-                        class="swatch"
-                        classList={{ on: flags()[item!] === c }}
-                        style={{ '--flag': FLAG_COLORS[c] }}
-                        data-tip={flags()[item!] === c ? 'Unflag' : tlf('Flag {0}', c)}
-                        aria-label={tlf('Flag {0}', c)}
-                        onClick={run(() => setFlag(item!, c))}
-                      />
-                    )}
-                  </For>
-                </div>
-                <Show when={flags()[item!]}>
-                  <button onClick={run(() => setFlag(item!, null))}>{tl('Unflag')} {symbolOf(item!)}</button>
-                </Show>
-              </Show>
-              <Show when={anyFlag}>
-                <button onClick={run(() => patchPanel(id, { flags: {} }))}>{tl('Unflag all symbols')}</button>
-              </Show>
-              <Show when={item !== null && !isSection(item) && anyFlag}>
-                <hr />
-              </Show>
-              <Show when={item !== null && isSection(item)}>
-                <button onClick={run(() => setEditing(sectionName(item!)))}>{tl('Rename section')}</button>
-                <button onClick={run(() => toggle(sectionName(item!)))}>{collapsed().includes(sectionName(item!)) ? tl('Expand section') : tl('Collapse section')}</button>
-              </Show>
-              <button onClick={run(() => addSection(item))}>
-                {tl('Add section')}<span class="dim">{item === null ? tl('at the end') : tl('above')}</span>
-              </button>
-              <button onClick={run(() => addSymbol(item !== null && isSection(item) ? sectionEnd(items(), at) : item === null ? at : at + 1))}>
-                {tl('Add symbol…')}<span class="dim">{item !== null && isSection(item) ? tl('to this section') : item === null ? '' : tl('below')}</span>
-              </button>
-              <hr />
-              <button onClick={run(() => patchPanel(id, { fade: props.panel.fade === false }))}>
-                {tl('Price glow')}<span class="dim">{props.panel.fade === false ? tl('plain') : tl('fading')}</span>
-              </button>
-              <Show when={item !== null}>
-                <hr />
-                <button onClick={run(() => remove(item!))}>{isSection(item!) ? tl('Remove section') : tlf('Remove {0}', symbolOf(item!))}</button>
-              </Show>
+      {/* On the page, not in the panel: the dock and the panels beside it would cover them. */}
+      <Portal>
+        <Show when={colMenu()}>
+          {(m) => (
+            <div class="menu wl-menu" role="menu" style={{ position: 'fixed', left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+              <For each={WL_COLS}>
+                {(c) => (
+                  <button role="menuitemcheckbox" aria-checked={cols().includes(c)} onClick={() => toggleCol(c)}>
+                    {tl(COL[c].name)}
+                    <Show when={cols().includes(c)}>
+                      <Icon name="check" size={12} />
+                    </Show>
+                  </button>
+                )}
+              </For>
             </div>
-          );
-        }}
-      </Show>
+          )}
+        </Show>
+        <Show when={menu()}>
+          {(m) => {
+            const item = m().item;
+            const at = item === null ? items().length : items().indexOf(item);
+            const anyFlag = Object.keys(flags()).length > 0;
+            return (
+              <div class="menu wl-menu" style={{ position: 'fixed', left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+                <Show when={item !== null && !isSection(item)}>
+                  <div class="wl-flags">
+                    <For each={FLAGS}>
+                      {(c) => (
+                        <button
+                          class="swatch"
+                          classList={{ on: flags()[item!] === c }}
+                          style={{ '--flag': FLAG_COLORS[c] }}
+                          data-tip={flags()[item!] === c ? 'Unflag' : tlf('Flag {0}', c)}
+                          aria-label={tlf('Flag {0}', c)}
+                          onClick={run(() => setFlag(item!, c))}
+                        />
+                      )}
+                    </For>
+                  </div>
+                  <Show when={flags()[item!]}>
+                    <button onClick={run(() => setFlag(item!, null))}>{tl('Unflag')} {symbolOf(item!)}</button>
+                  </Show>
+                </Show>
+                <Show when={anyFlag}>
+                  <button onClick={run(() => patchPanel(id, { flags: {} }))}>{tl('Unflag all symbols')}</button>
+                </Show>
+                <Show when={item !== null && !isSection(item) && anyFlag}>
+                  <hr />
+                </Show>
+                <Show when={item !== null && isSection(item)}>
+                  <button onClick={run(() => setEditing(sectionName(item!)))}>{tl('Rename section')}</button>
+                  <button onClick={run(() => toggle(sectionName(item!)))}>{collapsed().includes(sectionName(item!)) ? tl('Expand section') : tl('Collapse section')}</button>
+                </Show>
+                <button onClick={run(() => addSection(item))}>
+                  {tl('Add section')}<span class="dim">{item === null ? tl('at the end') : tl('above')}</span>
+                </button>
+                <button onClick={run(() => addSymbol(item !== null && isSection(item) ? sectionEnd(items(), at) : item === null ? at : at + 1))}>
+                  {tl('Add symbol…')}<span class="dim">{item !== null && isSection(item) ? tl('to this section') : item === null ? '' : tl('below')}</span>
+                </button>
+                <hr />
+                <button onClick={run(() => patchPanel(id, { fade: props.panel.fade === false }))}>
+                  {tl('Price glow')}<span class="dim">{props.panel.fade === false ? tl('plain') : tl('fading')}</span>
+                </button>
+                <Show when={item !== null}>
+                  <hr />
+                  <button onClick={run(() => remove(item!))}>{isSection(item!) ? tl('Remove section') : tlf('Remove {0}', symbolOf(item!))}</button>
+                </Show>
+              </div>
+            );
+          }}
+        </Show>
+      </Portal>
     </div>
   );
 }

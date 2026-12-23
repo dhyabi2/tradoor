@@ -196,6 +196,12 @@ export interface LiqMapPanelState extends PanelBase {
   lev: number;
   /** Exchanges left out. */
   off: string[];
+  /** Drawn over time, as a heatmap, rather than as bars by price. */
+  heat?: boolean;
+  /** The heatmap's brightest colour starts at this share of its largest cell; see lib/liq-heat's HEAT_TOP. */
+  top?: number;
+  /** How much of what waits around a level is taken off it before colouring; see HEAT_FOCUS. */
+  focus?: number;
 }
 
 /** What the DOM and tape count trades in. */
@@ -602,6 +608,9 @@ function readPanel(id: string, raw: unknown): Panel | null {
     const lev = Number(raw.lev);
     if (Number.isInteger(lev) && lev > 0 && lev < 64) p.lev = lev;
     if (Array.isArray(raw.off)) p.off = raw.off.filter((v: unknown): v is string => typeof v === 'string' && /^[a-z]{2,20}$/.test(v)).slice(0, 20);
+    // Checked where they are used (panels/LiqHeat): this is start-up code.
+    const { heat, top, focus } = raw as Partial<LiqMapPanelState>;
+    Object.assign(p, { heat, top, focus });
   } else if (p.type === 'flow') {
     if (typeof raw.coin === 'string' && /^[A-Z0-9]{1,20}$/.test(raw.coin)) p.coin = raw.coin;
     if (Array.isArray(raw.order)) p.order = [...new Set(raw.order.filter((c: unknown): c is string => typeof c === 'string' && /^[A-Z0-9]{1,20}$/.test(c)))].slice(0, 20);

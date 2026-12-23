@@ -4,6 +4,8 @@
  * colour, longs below the price and shorts above. The curves are the running
  * totals out from the price: what a move to there would close out.
  *
+ * As a heatmap (LiqHeat), the same levels over time under the candles.
+ *
  * An estimate, and said so on the panel: the server spreads each rise in open
  * interest over an assumed mix of leverage (bins/server/src/liq_map.rs).
  */
@@ -11,12 +13,18 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 import { api, catalog, type LiqMap } from '../lib/api';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPrice, formatTurnover, priceDecimals } from '../lib/format';
-import { byExchange, cumulative, LEV_ALL, LEV_CHOICES, LIQ_LEVERAGE, liqCoin, niceTicks, priceRow, priceTicks, rowsFor, type Stack } from '../lib/liq-map';
+import { byExchange, cumulative, LEV_ALL, LEV_CHOICES, LIQ_LEVERAGE, liqCoin, markAt, niceTicks, priceRow, priceTicks, rowsFor, type Stack } from '../lib/liq-map';
 import { symbolOf } from '../lib/markets';
-import { formatDateTime } from '../lib/timezone';
+import { formatAlertTime, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
 import { LIQMAP_SPANS, LIQMAP_WINDOWS, type LiqMapPanelState } from '../workspace/model';
-import { marketOf, patchPanel } from '../workspace/store';
+import { behindMaximized, marketOf, patchPanel } from '../workspace/store';
+import { Segmented } from '../components/controls';
+import { HEAT_FOCUS, HEAT_TOP, type LiqHeat as Heat } from '../lib/liq-heat';
 import { MarketButton } from './common';
+import { ChartMark } from '../components/ChartMark';
+import { Icon } from '../lib/icons';
+import { covered } from '../app/ui';
+import { focusOf, LiqHeat, topOf, type View } from './LiqHeat';
 import { watchPixels } from '../lib/pixel-size';
 import { palette, stepDecimals } from './flow-canvas';
 import { tl, tlf } from '../lib/i18n';
@@ -31,16 +39,23 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
   const id = props.panel.id;
   const coin = () => liqCoin(symbolOf(marketOf(props.panel)));
   const [map, setMap] = createSignal<LiqMap | null>(null);
+  // The heatmap's answer, for the exchanges it is of: they head both views.
+  const [heat, setHeat] = createSignal<Heat | null>(null);
+  const isIndex = () => marketOf(props.panel).startsWith('index:');
+  // Behind a maximized panel, or under the journal or training, the owl rests.
+  const paused = () => covered() || behindMaximized(id);
+  const heated = () => props.panel.heat === true && !isIndex();
   const [error, setError] = createSignal<string | null>(null);
   const [rows, setRows] = createSignal(200);
   const [hover, setHover] = createSignal<{ row: number; x: number; y: number; touch?: boolean } | null>(null);
   let host!: HTMLDivElement;
-  let canvas!: HTMLCanvasElement;
+  let canvas: HTMLCanvasElement | undefined;
 
   createEffect(() => {
+    if (heated()) return;
     const q = { coin: coin(), window: props.panel.window, span: props.panel.span, rows: rows(), lev: props.panel.lev };
     // An index (TOTAL, BTC.D, the VIX) is no coin anyone is liquidated in: Bitcoin's map is not its.
-    if (marketOf(props.panel).startsWith('index:')) {
+    if (isIndex()) {
       setMap(null);
       setError(tl('An index has no liquidations: choose a coin\'s market'));
       return;
@@ -69,7 +84,8 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
     return m ? byExchange(m, props.panel.off) : [];
   });
   const allExchanges = createMemo(() => {
-    const m = map();
+    const h = heat();
+    const m = heated() ? h && { ...h, long: [], short: [] } : map();
     return m ? byExchange(m) : [];
   });
   const rowCount = () => map()?.long[0]?.length ?? 0;
@@ -100,13 +116,22 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
   let settle: ReturnType<typeof setTimeout> | undefined;
   // In the screen's own pixels, so the bars and labels are drawn 1:1 at any scaling (see lib/pixel-size).
   let shown = { width: 0, height: 0, dpr: 1 };
+  const [mark, setMark] = createSignal<{ x: number; y: number } | undefined>(undefined, { equals: (a, b) => a?.x === b?.x && a?.y === b?.y });
   let unwatch = () => {};
-  const watch = (el: HTMLElement) => (unwatch = watchPixels(el, (s) => {
-    shown = s;
-    clearTimeout(settle);
-    settle = setTimeout(() => setRows(rowsFor(plotWidth())), 250);
-    draw();
-  }));
+  const watch = (el: HTMLElement) => {
+    unwatch();
+    unwatch = watchPixels(el, (s) => {
+      // Taken off the page for the heatmap, it has no size to draw at.
+      if (s.width === 0) return;
+      shown = s;
+      // At the top here: along the bottom stand the bars, which it would be lost in.
+      const m = markAt(s.width, s.height, PAD);
+      setMark(m && { x: m.x, y: PAD.top + 6 });
+      clearTimeout(settle);
+      settle = setTimeout(() => setRows(rowsFor(plotWidth())), 250);
+      draw();
+    });
+  };
   onCleanup(() => clearTimeout(settle));
   onCleanup(() => {
     unwatch();
@@ -120,6 +145,8 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
   });
 
   function paint() {
+    // The heatmap has the panel: no canvas of the bars' to draw on.
+    if (heated() || !canvas) return;
     const { width, height, dpr } = shown;
     if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
       canvas.width = Math.max(1, Math.round(width * dpr));
@@ -130,6 +157,10 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    paintOn(ctx, width, height, hover());
+  }
+
+  function paintOn(ctx: CanvasRenderingContext2D, width: number, height: number, h: { row: number; touch?: boolean } | null) {
     const p = palette(host);
     ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, width, height);
@@ -256,7 +287,6 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
     ctx.fillText(formatPrice(m.price, decimals()), px, plot.y - 5);
 
     // The row under the pointer.
-    const h = hover();
     if (h && h.row >= 0 && h.row < n) {
       ctx.fillStyle = p.text;
       // Under a finger a row a pixel or two wide needs a firmer line.
@@ -292,7 +322,7 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
   };
   // A tap anywhere else puts the read-out away.
   const away = (e: PointerEvent) => {
-    if (hover()?.touch && !host.contains(e.target as Node)) setHover(null);
+    if (hover()?.touch && !host?.contains(e.target as Node)) setHover(null);
   };
   document.addEventListener('pointerdown', away);
   onCleanup(() => document.removeEventListener('pointerdown', away));
@@ -319,13 +349,70 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
     return { left: `${Math.min(r.x + 14, width - 220)}px`, top: `${Math.max(4, r.y - 40)}px` };
   };
 
+  /** The bars' colours, which a picture of them has no buttons above to say. */
+  const KEY_ROW = 20;
+  const paintKeyed = (ctx: CanvasRenderingContext2D, width: number, height: number) => {
+    const p = palette(host);
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(0, 0, width, KEY_ROW);
+    ctx.font = `10px ${p.font}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    let x = 10;
+    for (const st of stacks()) {
+      const wide = ctx.measureText(st.name).width;
+      if (x + 12 + wide > width - 10) break;
+      ctx.fillStyle = st.color;
+      ctx.fillRect(x, KEY_ROW / 2 - 3, 8, 8);
+      ctx.fillStyle = p.text;
+      ctx.fillText(st.name, x + 12, KEY_ROW / 2 + 1);
+      x += wide + 24;
+    }
+    ctx.translate(0, KEY_ROW);
+    paintOn(ctx, width, height - KEY_ROW, null);
+  };
+
+  let heatView: View | undefined;
+  /** A picture of the view as it stands, to the clipboard — or to a file when `save`. */
+  const capture = (save: boolean) => {
+    const hot = heated();
+    const el = hot ? heatView?.host : host;
+    if (!el || !(hot ? heat() : map())) return;
+    const { width, height } = el.getBoundingClientRect();
+    const extra = hot ? 0 : KEY_ROW;
+    const at = hot ? heatView!.mark() : mark();
+    const { window, span, lev, off } = props.panel;
+    const on = allExchanges().filter((s) => !off.includes(s.exchange));
+    const what = hot ? 'Liquidation heatmap' : 'Liquidation Map';
+    const title = {
+      symbol: coin(),
+      detail: [
+        tl(what),
+        window.toUpperCase(),
+        `±${span}%`,
+        ...(lev === LEV_ALL ? [] : [LEV_CHOICES.find((c) => c.bits === lev)?.label ?? '']),
+        // The bars name their exchanges in the key; the heatmap sums them, so says which where some are left out.
+        ...(hot && on.length < allExchanges().length ? [on.map((s) => s.name).join(', ')] : []),
+        tl('Estimate'),
+      ].join(' · '),
+      ohlc: '',
+      change: '',
+      up: true,
+      time: `${formatAlertTime(Date.now())} ${zoneLabel(timeZone())}`,
+      mark: at && { x: at.x, y: at.y + extra },
+    };
+    const name = `tradoor ${coin()} ${what.toLowerCase()} ${window.toUpperCase()} ${formatFileTime(Date.now())}.png`;
+    void import('../lib/capture').then((m) => m.copyPicture(m.shoot(width, height + extra, hot ? heatView!.paint : paintKeyed), name, title, save));
+  };
+
+  const workedAt = () => (heated() ? heat() : map())?.at;
   const toggle = (exchange: string) => {
     const off = props.panel.off;
     patchPanel(id, { off: off.includes(exchange) ? off.filter((e) => e !== exchange) : [...off, exchange] });
   };
   /** Contracts recorded for part of the window only, by name: an exchange's other contract may cover it all. */
   const partial = () => {
-    const m = map();
+    const m = heated() ? heat() : map();
     return m ? m.venues.filter((v) => v.since !== null && v.since > m.from + 3_600_000) : [];
   };
 
@@ -360,17 +447,55 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
             )}
           </For>
         </select>
+        <Segmented
+          class="liqmap-view"
+          label={tl('View')}
+          items={[
+            { id: false, label: <span>{tl('Map')}</span>, tip: 'What waits at each price now' },
+            { id: true, label: <span>{tl('Heatmap')}</span>, tip: 'How it gathered over the window, under the candles' },
+          ]}
+          value={props.panel.heat === true}
+          onChange={(heat) => patchPanel(id, { heat })}
+        />
+        <button
+          class="tb"
+          data-tip="Copy a 4K picture of this panel — hold shift to save the file"
+          aria-label={tl('Copy a picture of this panel')}
+          disabled={!(heated() ? heat() : map())}
+          onClick={(e) => capture(e.shiftKey)}
+        >
+          <Icon name="camera" size={13} />
+        </button>
         <span class="spacer" />
-        <span class="liqmap-totals num">
-          <span class="bear" data-tip="Longs on the map, all below the price">L {usd(totals().long)}</span>
-          <span class="bull" data-tip="Shorts on the map, all above the price">S {usd(totals().short)}</span>
-        </span>
+        <Show
+          when={heated()}
+          fallback={
+            <span class="liqmap-totals num">
+              <span class="bear" data-tip="Longs on the map, all below the price">L {usd(totals().long)}</span>
+              <span class="bull" data-tip="Shorts on the map, all above the price">S {usd(totals().short)}</span>
+            </span>
+          }
+        >
+          <label class="liqmap-top" data-tip="Shows only levels that hold more than those around them: at 0, every level">
+            <span>{tl('Focus')}</span>
+            <input type="range" min={HEAT_FOCUS.min} max={HEAT_FOCUS.max} step={HEAT_FOCUS.step} value={focusOf(props.panel)} onInput={(e) => patchPanel(id, { focus: Number(e.currentTarget.value) })} />
+            <span class="num">{focusOf(props.panel).toFixed(2)}</span>
+          </label>
+          <label class="liqmap-top" data-tip="Where the brightest colour starts, as a share of the largest level: lower lights up smaller ones">
+            <span>{tl('Threshold')}</span>
+            <input type="range" min={HEAT_TOP.min} max={HEAT_TOP.max} step={HEAT_TOP.step} value={topOf(props.panel)} onInput={(e) => patchPanel(id, { top: Number(e.currentTarget.value) })} />
+            <span class="num">{topOf(props.panel).toFixed(2)}</span>
+          </label>
+        </Show>
       </div>
       <div class="liqmap-legend">
         <For each={allExchanges()}>
           {(st) => (
             <button class="liqmap-key" classList={{ off: props.panel.off.includes(st.exchange) }} onClick={() => toggle(st.exchange)} data-tip={props.panel.off.includes(st.exchange) ? 'Show this exchange' : 'Leave this exchange out'}>
-              <i style={{ background: st.color }} />
+              {/* The heatmap sums the exchanges: their colours are the bars' alone. */}
+              <Show when={!heated()}>
+                <i style={{ background: st.color }} />
+              </Show>
               <ExchangeLogo exchange={exchangeOfVenue(st.exchange)} size={11} />
               {st.name}
             </button>
@@ -378,10 +503,12 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
         </For>
         <span class="spacer" />
         <span class="liqmap-curves">
-          <span class="bear">━ {tl('Cumulative longs')}</span>
-          <span class="bull">━ {tl('Cumulative shorts')}</span>
+          <Show when={!heated()}>
+            <span class="bear">━ {tl('Cumulative longs')}</span>
+            <span class="bull">━ {tl('Cumulative shorts')}</span>
+          </Show>
           {/* What the map is, in a word: the how and the when on hover. */}
-          <span class="dim" data-tip={`${tl('Estimated: each rise in open interest is spread over a leverage mix, and a level goes when price trades through it. Positions opened before the window are not on it.')}${map() ? ` ${tlf('Worked out {0}.', formatDateTime(map()!.at).slice(0, 16))}` : ''}`}>
+          <span class="dim" data-tip={`${tl('Estimated: each rise in open interest is spread over a leverage mix, and a level goes when price trades through it. Positions opened before the window are not on it.')}${workedAt() ? ` ${tlf('Worked out {0}.', formatDateTime(workedAt()!).slice(0, 16))}` : ''}`}>
             {tl('Estimate')} ⓘ
           </span>
           <Show when={partial().length > 0}>
@@ -391,46 +518,49 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
           </Show>
         </span>
       </div>
-      <div
-        class="liqmap-plot"
-        ref={(el) => {
-          host = el;
-          watch(el);
-        }}
-        onMouseMove={onMove}
-        onMouseLeave={() => !hover()?.touch && setHover(null)}
-        onPointerDown={onTouch}
-        onPointerMove={onTouch}
-      >
-        <canvas ref={canvas} />
-        <Show when={!map()}>
-          <div class="empty">{error() ? `▲ ${error()}` : tl('Working out the map…')}</div>
-        </Show>
-        <Show when={readout()}>
-          {(r) => (
-            <div class="liqmap-tip" style={tipAt(r())}>
-              <div class="num">
-                {formatPrice(r().from, decimals())} – {formatPrice(r().to, decimals())}
+      <Show when={!heated()} fallback={<LiqHeat panel={props.panel} coin={coin()} decimals={decimals()} paused={paused()} onHeat={setHeat} onView={(v) => (heatView = v)} />}>
+        <div
+          class="liqmap-plot"
+          ref={(el) => {
+            host = el;
+            watch(el);
+          }}
+          onMouseMove={onMove}
+          onMouseLeave={() => !hover()?.touch && setHover(null)}
+          onPointerDown={onTouch}
+          onPointerMove={onTouch}
+        >
+          <canvas ref={canvas} />
+          <Show when={!map()}>
+            <div class="empty">{error() ? `▲ ${error()}` : tl('Working out the map…')}</div>
+          </Show>
+          <Show when={map() && mark()}>{(m) => <ChartMark x={m().x} y={m().y} paused={paused()} />}</Show>
+          <Show when={readout()}>
+            {(r) => (
+              <div class="liqmap-tip" style={tipAt(r())}>
+                <div class="num">
+                  {formatPrice(r().from, decimals())} – {formatPrice(r().to, decimals())}
+                </div>
+                <div class={r().below ? 'bear' : 'bull'}>
+                  {r().below ? tl('Longs liquidated here') : tl('Shorts liquidated here')} <span class="num">{usd(r().total)}</span>
+                </div>
+                <For each={r().per}>
+                  {(e) => (
+                    <div class="row">
+                      <i style={{ background: e.st.color }} />
+                      {e.st.name}
+                      <span class="num">{usd(e.v)}</span>
+                    </div>
+                  )}
+                </For>
+                <div class="dim">
+                  {r().below ? tl('Down to here, in all') : tl('Up to here, in all')} <span class="num">{usd(r().run)}</span>
+                </div>
               </div>
-              <div class={r().below ? 'bear' : 'bull'}>
-                {r().below ? tl('Longs liquidated here') : tl('Shorts liquidated here')} <span class="num">{usd(r().total)}</span>
-              </div>
-              <For each={r().per}>
-                {(e) => (
-                  <div class="row">
-                    <i style={{ background: e.st.color }} />
-                    {e.st.name}
-                    <span class="num">{usd(e.v)}</span>
-                  </div>
-                )}
-              </For>
-              <div class="dim">
-                {r().below ? tl('Down to here, in all') : tl('Up to here, in all')} <span class="num">{usd(r().run)}</span>
-              </div>
-            </div>
-          )}
-        </Show>
-      </div>
+            )}
+          </Show>
+        </div>
+      </Show>
     </div>
   );
 }

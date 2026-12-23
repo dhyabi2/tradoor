@@ -1,6 +1,6 @@
 /**
  * The tradoor owl over a live chart, bottom left of its price pane, where the
- * engine leaves it to the page (`set_page_mark`). It perches as the logo
+ * engine says it stands (its legend's `mark`). It perches as the logo
  * (mark.svg), and now and then, 10 to 60 seconds apart at random, takes off: the flight sprite takes its
  * place for three wingbeats through the four frames of public/owl-fly.svg (one
  * picture, its frames side by side, set on the logo's face), a lift and a glide

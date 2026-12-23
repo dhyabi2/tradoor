@@ -442,8 +442,6 @@ class Slot {
       schedule();
     }, { signal });
     this.engine = new ChartEngine(gl, textCanvas, feedCanvas, '1h', flat);
-    // The page draws the mark, to move it (components/ChartMark); a capture paints its own.
-    this.engine.set_page_mark(true);
     for (const [key, value] of theme) this.engine.set_theme_value(key, value);
     this.engine.set_utc_offset(utcOffset);
     // Every exchange's mark, once: a liquidation names the one it came from.
@@ -1674,7 +1672,7 @@ const MAX_CAPTURE_SCALE = 6;
  * pixels across. Nothing on screen changes: the engine goes back to the size it
  * was at the moment it is done.
  */
-async function captureCall({ id, wide, mark }: Calls['capture']['args']): Promise<Calls['capture']['result']> {
+async function captureCall({ id, wide }: Calls['capture']['args']): Promise<Calls['capture']['result']> {
   const slot = slots.get(id);
   if (!slot) throw new Error('that chart is not open');
   const { width, height, dpr } = slot.size();
@@ -1684,7 +1682,7 @@ async function captureCall({ id, wide, mark }: Calls['capture']['args']): Promis
   const shapes = new OffscreenCanvas(w, h);
   const labels = new OffscreenCanvas(w, h);
   slot.flushLive();
-  slot.engine.draw_into(shapes, labels, scale, Date.now(), mark ?? true);
+  slot.engine.draw_into(shapes, labels, scale, Date.now());
   const out = new OffscreenCanvas(w, h);
   const ctx = out.getContext('2d');
   if (!ctx) throw new Error('this browser will not draw the picture');

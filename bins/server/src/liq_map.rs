@@ -20,14 +20,21 @@
 //! asks of it, so when it refuses, the map is drawn on the minutes it has and
 //! Binance is left alone for a minute. Positions opened
 //! before the window are not on it: nothing says where they were opened.
+//!
+//! The same walk kept candle by candle is the heatmap (`heat`): how the levels
+//! gathered over the window, and which of them price has since gone through.
 
 use tradoor_limits::Limited;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::{Query, State};
+use axum::http::header::CONTENT_TYPE;
+use axum::response::IntoResponse;
 use axum::Json;
+use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -82,6 +89,8 @@ pub fn margins(coin: &str) -> (f64, f64) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Minute {
     pub t: i64,
+    pub open: f64,
+    pub close: f64,
     pub high: f64,
     pub low: f64,
     /// Volume-weighted, where new positions are taken to have opened.
@@ -204,6 +213,16 @@ impl Side {
 /// coins at the price of the moment: their coins move with the price while no
 /// one trades, so what changed is read in dollars and turned back into coins.
 pub fn run(minutes: &[Minute], oi: &[(i64, f64)], grid: &Grid, tiers: &[(f64, f64)], mmr: f64, inverse: bool) -> (Vec<f64>, Vec<f64>) {
+    let (longs, shorts) = walk(minutes, oi, grid, tiers, mmr, inverse, &[], |_, _, _| {});
+    (longs.amounts(), shorts.amounts())
+}
+
+/// `run`, showing `seen` the two sides as they stood when each of `ends` came:
+/// its place in `ends`, longs, shorts. Every end is shown, in order; those past
+/// the last minute as things stand now.
+#[allow(clippy::too_many_arguments)]
+fn walk(minutes: &[Minute], oi: &[(i64, f64)], grid: &Grid, tiers: &[(f64, f64)], mmr: f64, inverse: bool, ends: &[i64], mut seen: impl FnMut(usize, &Side, &Side)) -> (Side, Side) {
+    let mut next = 0;
     let (mut longs, mut shorts) = (Side::new(grid.n), Side::new(grid.n));
     let levels: Vec<(f64, f64, f64)> = tiers.iter().map(|&(lev, share)| (1.0 - 1.0 / lev + mmr, 1.0 + 1.0 / lev - mmr, share)).collect();
     for pair in oi.windows(2) {
@@ -221,6 +240,10 @@ pub fn run(minutes: &[Minute], oi: &[(i64, f64)], grid: &Grid, tiers: &[(f64, f6
         let volume: f64 = span.iter().map(|m| m.volume).sum();
         let mut forced = 0.0;
         for m in span {
+            while ends.get(next).is_some_and(|&end| m.t >= end) {
+                seen(next, &longs, &shorts);
+                next += 1;
+            }
             // A minute's low reaches every long at or above it, its high every short at or below.
             forced += longs.clear(grid.row(m.low), grid.n - 1);
             forced += shorts.clear(0, grid.row(m.high));
@@ -242,7 +265,20 @@ pub fn run(minutes: &[Minute], oi: &[(i64, f64)], grid: &Grid, tiers: &[(f64, f6
             }
         }
     }
-    (longs.amounts(), shorts.amounts())
+    // Price has gone on since the last reading: what it went through is gone, whoever opened what since.
+    let last = oi.last().map_or(i64::MAX, |r| r.0);
+    for m in &minutes[minutes.partition_point(|m| m.t <= last)..] {
+        while ends.get(next).is_some_and(|&end| m.t >= end) {
+            seen(next, &longs, &shorts);
+            next += 1;
+        }
+        longs.clear(grid.row(m.low), grid.n - 1);
+        shorts.clear(0, grid.row(m.high));
+    }
+    for i in next..ends.len() {
+        seen(i, &longs, &shorts);
+    }
+    (longs, shorts)
 }
 
 /// The price of the minute `t` falls in, or of the last before it.
@@ -274,11 +310,66 @@ struct Map {
     venues: Vec<(OiVenue, Option<i64>, Vec<f64>, Vec<f64>)>,
 }
 
+/// A candle of the heatmap this long, by the windows' order: 144 to 361 across.
+const HEAT_EVERY: [i64; 6] = [5 * MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR];
+/// About as many rows of price as a heatmap is drawn in.
+const HEAT_ROWS: usize = 240;
+
+/// The rows a heatmap folds the grid into: `n` of them, `per` grid rows each,
+/// from grid row `first` up. Whole grid rows, or some would gather two and
+/// their neighbours one, and the map would show stripes that are not there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rows {
+    first: usize,
+    per: usize,
+    n: usize,
+}
+
+impl Rows {
+    fn over(grid: &Grid, low: f64, high: f64) -> Self {
+        let (first, last) = (grid.row(low), grid.row(high));
+        let per = (last - first + 1).div_ceil(HEAT_ROWS);
+        Self { first, per, n: (last - first + 1).div_ceil(per) }
+    }
+
+    /// Adds a side's dollars to one candle's rows.
+    fn fold(&self, side: &Side, grid: &Grid, column: &mut [f64]) {
+        if side.empty() {
+            return;
+        }
+        let (from, to) = (side.lo.max(self.first), side.hi.min(self.first + self.per * self.n - 1));
+        for r in from..=to {
+            column[(r - self.first) / self.per] += side.stored[r] * side.scale * grid.mid(r);
+        }
+    }
+}
+
+/// The minutes from `start` on as candles `every` long: open, high, low, close; null where there were none.
+fn candles(minutes: &[Minute], start: i64, every: i64, n: usize) -> Vec<Option<[f64; 4]>> {
+    let mut out: Vec<Option<[f64; 4]>> = vec![None; n];
+    for m in minutes {
+        let Some(c) = usize::try_from((m.t - start).div_euclid(every)).ok().and_then(|i| out.get_mut(i)) else { continue };
+        *c = Some(c.map_or([m.open, m.high, m.low, m.close], |[o, h, l, _]| [o, h.max(m.high), l.min(m.low), m.close]));
+    }
+    out
+}
+
+/// Each cell in a byte, by the root of its share of `max`: a small level keeps
+/// its size to a few percent, where a plain share would round it to nothing.
+fn pack(cells: &[f64], max: f64) -> Vec<u8> {
+    cells.iter().map(|v| if max > 0.0 { ((v / max).sqrt() * 255.0).round() as u8 } else { 0 }).collect()
+}
+
+/// What a heatmap is of: the coin, its window (by its place in `WINDOWS`), percent either side, leverages, exchanges.
+type HeatKey = (String, usize, u32, u32, u32);
+
 pub struct LiqMap {
     http: reqwest::Client,
     data: DataDir,
     prices: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Prices>>>>,
     maps: Mutex<HashMap<(String, i64, u32), Arc<Map>>>,
+    /// The heatmaps' answers, as they are sent, and when each was worked out.
+    heats: Mutex<HashMap<HeatKey, (i64, Bytes)>>,
     /// One map is worked out at a time: a second asker of the same one waits and takes it.
     working: tokio::sync::Mutex<()>,
 }
@@ -286,7 +377,7 @@ pub struct LiqMap {
 impl LiqMap {
     pub fn new(doh: &Arc<crate::dns::Doh>, data: DataDir) -> anyhow::Result<Arc<Self>> {
         let http = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(20)).build()?;
-        let map = Arc::new(Self { http, data, prices: Mutex::new(HashMap::new()), maps: Mutex::new(HashMap::new()), working: tokio::sync::Mutex::new(()) });
+        let map = Arc::new(Self { http, data, prices: Mutex::new(HashMap::new()), maps: Mutex::new(HashMap::new()), heats: Mutex::new(HashMap::new()), working: tokio::sync::Mutex::new(()) });
         // BTC and ETH are asked for most: their month of prices is read before anyone waits on it.
         for coin in ["BTC", "ETH"] {
             let map = map.clone();
@@ -377,7 +468,7 @@ fn stored_minutes(data: &DataDir, market: &MarketRef, from: i64, to: i64) -> Vec
                 continue;
             }
             let vwap = c.quote_volume.filter(|_| c.volume > 0.0).map_or(c.close, |q| q / c.volume);
-            out.push(Minute { t: c.open_time, high: c.high, low: c.low, vwap: vwap.clamp(c.low, c.high), volume: c.volume });
+            out.push(Minute { t: c.open_time, open: c.open, close: c.close, high: c.high, low: c.low, vwap: vwap.clamp(c.low, c.high), volume: c.volume });
         }
     }
     // A gap would leave positions opened there out: only the unbroken run up to now counts.
@@ -414,28 +505,7 @@ impl LiqMap {
         }
         let now = now_ms();
         let from = now - window;
-        let minutes = self.minutes(&coin.name, from).await.map_err(|e| {
-            tracing::warn!(coin = %coin.name, error = %e, "liquidation map prices");
-            ApiError::not_found(format!("no prices for {} from Binance's perpetual just now; try again in a minute", coin.name))
-        })?;
-        let price = minutes.last().map(|m| m.vwap).ok_or_else(|| ApiError::not_found("no prices in the window yet"))?;
-        let price = minutes.last().map_or(price, |m| if m.low > 0.0 { (m.low + m.high) / 2.0 } else { price });
-        let (min_low, max_high) = minutes.iter().fold((f64::INFINITY, 0.0f64), |(l, h), m| (l.min(m.low), h.max(m.high)));
-        let grid = Grid::around(price, min_low, max_high).ok_or_else(|| ApiError::not_found("no prices in the window yet"))?;
-
-        let client = state.pool.get().await?;
-        let ids: Vec<&str> = OiVenue::ALL.iter().map(|v| v.id()).collect();
-        let rows = client
-            .query("SELECT venue, time, oi FROM open_interest WHERE coin = $1 AND venue = ANY($2) AND time >= $3 ORDER BY venue, time", &[&coin.name, &ids, &(from - 5 * MINUTE)])
-            .await?;
-        drop(client);
-        let mut by_venue: HashMap<String, Vec<(i64, f64)>> = HashMap::new();
-        for r in &rows {
-            by_venue.entry(r.get(0)).or_default().push((r.get(1), r.get(2)));
-        }
-
-        let (max_lev, mmr) = margins(&coin.bare);
-        let tiers: Vec<(f64, f64)> = TIERS.iter().enumerate().filter(|(i, t)| tiers_bits & (1 << i) != 0 && t.0 <= max_lev).map(|(_, t)| *t).collect();
+        let Inputs { minutes, price, grid, mut by_venue, tiers, mmr, .. } = self.inputs(state, coin, from, tiers_bits).await?;
         let grid_c = grid;
         let venues = tokio::task::spawn_blocking(move || {
             OiVenue::ALL
@@ -463,6 +533,113 @@ impl LiqMap {
         }
         Ok(map)
     }
+
+    /// What a map of the coin from `from` on is worked out from.
+    async fn inputs(&self, state: &AppState, coin: &Coin, from: i64, tiers_bits: u32) -> ApiResult<Inputs> {
+        let minutes = self.minutes(&coin.name, from).await.map_err(|e| {
+            tracing::warn!(coin = %coin.name, error = %e, "liquidation map prices");
+            ApiError::not_found(format!("no prices for {} from Binance's perpetual just now; try again in a minute", coin.name))
+        })?;
+        let price = minutes.last().map(|m| if m.low > 0.0 { (m.low + m.high) / 2.0 } else { m.vwap }).ok_or_else(|| ApiError::not_found("no prices in the window yet"))?;
+        let (min_low, max_high) = minutes.iter().fold((f64::INFINITY, 0.0f64), |(l, h), m| (l.min(m.low), h.max(m.high)));
+        let grid = Grid::around(price, min_low, max_high).ok_or_else(|| ApiError::not_found("no prices in the window yet"))?;
+
+        let client = state.pool.get().await?;
+        let ids: Vec<&str> = OiVenue::ALL.iter().map(|v| v.id()).collect();
+        let rows = client
+            .query("SELECT venue, time, oi FROM open_interest WHERE coin = $1 AND venue = ANY($2) AND time >= $3 ORDER BY venue, time", &[&coin.name, &ids, &(from - 5 * MINUTE)])
+            .await?;
+        drop(client);
+        let mut by_venue: HashMap<String, Vec<(i64, f64)>> = HashMap::new();
+        for r in &rows {
+            by_venue.entry(r.get(0)).or_default().push((r.get(1), r.get(2)));
+        }
+
+        let (max_lev, mmr) = margins(&coin.bare);
+        let tiers = TIERS.iter().enumerate().filter(|(i, t)| tiers_bits & (1 << i) != 0 && t.0 <= max_lev).map(|(_, t)| *t).collect();
+        Ok(Inputs { minutes, price, range: (min_low, max_high), grid, by_venue, tiers, mmr })
+    }
+
+    async fn heat(&self, state: &AppState, coin: &Coin, window: usize, span: u32, tiers_bits: u32, wanted: Vec<OiVenue>) -> ApiResult<Bytes> {
+        let venues_bits = OiVenue::ALL.iter().enumerate().filter(|(_, v)| wanted.contains(v)).fold(0u32, |bits, (i, _)| bits | 1 << i);
+        let key: HeatKey = (coin.name.clone(), window, span, tiers_bits, venues_bits);
+        let cached = || {
+            let now = now_ms();
+            self.heats.lock().ok().and_then(|m| m.get(&key).cloned()).filter(|m| now - m.0 < FRESH_MS).map(|m| m.1)
+        };
+        if let Some(m) = cached() {
+            return Ok(m);
+        }
+        let _working = self.working.lock().await;
+        if let Some(m) = cached() {
+            return Ok(m);
+        }
+        let now = now_ms();
+        let every = HEAT_EVERY[window];
+        let start = (now - WINDOWS[window].1).div_euclid(every) * every;
+        let Inputs { minutes, price, range, grid, by_venue, tiers, mmr } = self.inputs(state, coin, start, tiers_bits).await?;
+        let (coin_name, name) = (coin.name.clone(), WINDOWS[window].0);
+        let answer = tokio::task::spawn_blocking(move || {
+            // All the window traded through, and the span either side of the price now.
+            let part = span as f64 / 100.0;
+            let rows = Rows::over(&grid, range.0.min(price * (1.0 - part)), range.1.max(price * (1.0 + part)));
+            let cols = ((now - start) / every + 1) as usize;
+            let ends: Vec<i64> = (1..=cols as i64).map(|i| start + i * every).collect();
+            let mut cells = vec![0.0f64; cols * rows.n];
+            let mut venues = Vec::new();
+            for v in OiVenue::ALL {
+                let oi = by_venue.get(v.id()).map_or(&[][..], |r| r);
+                venues.push(json!({ "id": v.id(), "label": v.label(), "since": oi.iter().find(|r| r.0 >= start).map(|r| r.0) }));
+                if wanted.contains(&v) {
+                    walk(&minutes, oi, &grid, &tiers, mmr, is_inverse(v), &ends, |c, longs, shorts| {
+                        let column = &mut cells[c * rows.n..(c + 1) * rows.n];
+                        rows.fold(longs, &grid, column);
+                        rows.fold(shorts, &grid, column);
+                    });
+                }
+            }
+            let max = cells.iter().copied().fold(0.0, f64::max);
+            json!({
+                "coin": coin_name,
+                "window": name,
+                "at": now,
+                "from": start,
+                "every": every,
+                "price": price,
+                "low": grid.low + grid.step * rows.first as f64,
+                "step": grid.step * rows.per as f64,
+                "rows": rows.n,
+                "max": max.round(),
+                "cells": base64::engine::general_purpose::STANDARD.encode(pack(&cells, max)),
+                "candles": candles(&minutes, start, every, cols),
+                "venues": venues,
+            })
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let answer = Bytes::from(answer.to_string());
+        if let Ok(mut heats) = self.heats.lock() {
+            heats.retain(|_, m| now - m.0 < FRESH_MS);
+            if heats.len() >= MAX_MAPS {
+                if let Some(oldest) = heats.iter().min_by_key(|(_, m)| m.0).map(|(k, _)| k.clone()) {
+                    heats.remove(&oldest);
+                }
+            }
+            heats.insert(key, (now, answer.clone()));
+        }
+        Ok(answer)
+    }
+}
+
+struct Inputs {
+    minutes: Vec<Minute>,
+    price: f64,
+    /// The lowest and the highest price of the minutes.
+    range: (f64, f64),
+    grid: Grid,
+    by_venue: HashMap<String, Vec<(i64, f64)>>,
+    tiers: Vec<(f64, f64)>,
+    mmr: f64,
 }
 
 /// Binance's minutes, `[[openTime, o, h, l, c, volume, closeTime, quoteVolume, ...]]`.
@@ -473,9 +650,9 @@ pub fn parse_minutes(body: &str) -> anyhow::Result<Vec<Minute>> {
     Ok(rows
         .iter()
         .filter_map(|r| {
-            let (t, high, low, close, volume, quote) = (r.get(0)?.as_i64()?, num(r.get(2)?)?, num(r.get(3)?)?, num(r.get(4)?)?, num(r.get(5)?)?, num(r.get(7)?)?);
+            let (t, open, high, low, close, volume, quote) = (r.get(0)?.as_i64()?, num(r.get(1)?)?, num(r.get(2)?)?, num(r.get(3)?)?, num(r.get(4)?)?, num(r.get(5)?)?, num(r.get(7)?)?);
             let vwap = if volume > 0.0 { quote / volume } else { close };
-            Some(Minute { t, high, low, vwap: vwap.clamp(low, high), volume })
+            Some(Minute { t, open, close, high, low, vwap: vwap.clamp(low, high), volume })
         })
         .collect())
 }
@@ -493,41 +670,73 @@ pub struct Params {
     lev: Option<u32>,
     /// Exchange ids, comma separated; every one when absent.
     venues: Option<String>,
+    /// Exchanges left out, contracts and all, comma separated: `okx` for okx-usdt and okx-usd.
+    without: Option<String>,
     /// `1` sums the exchanges into one ladder.
     merge: Option<u8>,
 }
 
-/// `GET /api/liq-map?coin=BTC&window=1d&span=10&rows=200`: the estimated
-/// liquidations within `span` percent of the price, in dollars, `rows` rows of
-/// it from `low` up by `step`, longs and shorts per exchange.
-pub async fn ladder(State(state): State<AppState>, Query(p): Query<Params>) -> ApiResult<Json<Value>> {
+/// What a map or a heatmap was asked for, checked.
+struct Asked {
+    service: Arc<LiqMap>,
+    coin: Coin,
+    /// Its place in `WINDOWS`.
+    window: usize,
+    span: f64,
+    lev: u32,
+    wanted: Vec<OiVenue>,
+}
+
+async fn asked(state: &AppState, p: &Params) -> ApiResult<Asked> {
     let service = state.liq_map.clone().ok_or_else(|| ApiError::not_found("the liquidation map needs open interest recorded on this server"))?;
     let recorder = state.open_interest.as_ref().ok_or_else(|| ApiError::not_found("open interest is not being recorded on this server"))?;
     let coin = Coin::parse(&p.coin).ok_or_else(|| ApiError::bad_request("a coin is capital letters and digits, like BTC or 1000PEPE"))?;
-    let window_name = p.window.as_deref().unwrap_or("1d");
-    let window = WINDOWS.iter().find(|w| w.0 == window_name).map(|w| w.1).ok_or_else(|| ApiError::bad_request("window is one of 12h, 1d, 3d, 7d, 14d or 30d"))?;
+    let name = p.window.as_deref().unwrap_or("1d");
+    let window = WINDOWS.iter().position(|w| w.0 == name).ok_or_else(|| ApiError::bad_request("window is one of 12h, 1d, 3d, 7d, 14d or 30d"))?;
     let span = p.span.unwrap_or(30.0);
     if !(1.0..=30.0).contains(&span) {
         return Err(ApiError::bad_request("span is 1 to 30 percent"));
-    }
-    let rows = p.rows.unwrap_or(1500);
-    if !(10..=2000).contains(&rows) {
-        return Err(ApiError::bad_request("rows is 10 to 2000"));
     }
     let all_tiers = (1u32 << TIERS.len()) - 1;
     let lev = p.lev.unwrap_or(all_tiers) & all_tiers;
     if lev == 0 {
         return Err(ApiError::bad_request("lev names at least one leverage"));
     }
-    let wanted: Vec<OiVenue> = match &p.venues {
+    let mut wanted: Vec<OiVenue> = match &p.venues {
         Some(list) => list.split(',').filter(|s| !s.is_empty()).map(|s| OiVenue::parse(s).ok_or_else(|| ApiError::bad_request(format!("unknown venue: {s}")))).collect::<Result<_, _>>()?,
         None => OiVenue::ALL.to_vec(),
     };
+    if let Some(list) = &p.without {
+        wanted.retain(|v| !list.split(',').any(|e| v.id().split('-').next() == Some(e)));
+    }
     // Only a coin whose open interest is recorded can be mapped; asking starts it, as the chart's does.
     if !recorder.coins().contains(&coin.name) {
         if !state.catalog.lists_perp(&coin.name).await || !recorder.track(&coin.name).await {
             return Err(ApiError::not_found(format!("open interest is not recorded for {}", coin.name)));
         }
+    }
+    Ok(Asked { service, coin, window, span, lev, wanted })
+}
+
+/// `GET /api/liq-map/heat?coin=BTC&window=7d&span=10`: the map as it stood at
+/// the end of each candle of the window. `cells` is a byte a cell in base64,
+/// candle by candle and each from its lowest row up: `max × (byte / 255)²`
+/// dollars, longs and shorts together. `rows` and `merge` say nothing here.
+pub async fn heat(State(state): State<AppState>, Query(p): Query<Params>) -> ApiResult<impl IntoResponse> {
+    let Asked { service, coin, window, span, lev, wanted } = asked(&state, &p).await?;
+    let body = service.heat(&state, &coin, window, span.round() as u32, lev, wanted).await?;
+    Ok(([(CONTENT_TYPE, "application/json")], body))
+}
+
+/// `GET /api/liq-map?coin=BTC&window=1d&span=10&rows=200`: the estimated
+/// liquidations within `span` percent of the price, in dollars, `rows` rows of
+/// it from `low` up by `step`, longs and shorts per exchange.
+pub async fn ladder(State(state): State<AppState>, Query(p): Query<Params>) -> ApiResult<Json<Value>> {
+    let Asked { service, coin, window, span, lev, wanted } = asked(&state, &p).await?;
+    let (window_name, window) = WINDOWS[window];
+    let rows = p.rows.unwrap_or(1500);
+    if !(10..=2000).contains(&rows) {
+        return Err(ApiError::bad_request("rows is 10 to 2000"));
     }
     let map = service.map(&state, &coin, window, lev).await?;
 
@@ -579,7 +788,7 @@ mod tests {
     use super::*;
 
     fn minute(t: i64, low: f64, high: f64) -> Minute {
-        Minute { t, high, low, vwap: (low + high) / 2.0, volume: 1.0 }
+        Minute { t, open: low, close: high, high, low, vwap: (low + high) / 2.0, volume: 1.0 }
     }
 
     #[test]
@@ -626,9 +835,47 @@ mod tests {
     }
 
     #[test]
+    fn a_heatmap_shows_a_level_until_price_reaches_it_and_ends_as_the_map() {
+        let grid = Grid { low: 0.0, step: 1.0, n: 300 };
+        let minutes = [minute(60_000, 100.0, 100.0), minute(120_000, 100.0, 100.0), minute(180_000, 94.0, 100.0), minute(240_000, 88.0, 94.0)];
+        // Ten contracts in the first minute; the last reading is before the drop to 88.
+        let oi = [(0, 0.0), (60_000, 10.0), (180_000, 10.0)];
+        let tiers = [(10.0, 0.5), (20.0, 0.5)];
+        let mut at = Vec::new();
+        let (longs, shorts) = walk(&minutes, &oi, &grid, &tiers, 0.0, false, &[60_000, 120_000, 180_000, 240_000, 300_000], |c, l, s| {
+            at.push((c, l.amounts()[90], l.amounts()[95], s.amounts()[105]));
+        });
+        assert_eq!(at, [(0, 0.0, 0.0, 0.0), (1, 5.0, 5.0, 5.0), (2, 5.0, 5.0, 5.0), (3, 5.0, 0.0, 5.0), (4, 0.0, 0.0, 5.0)]);
+        assert_eq!((longs.amounts(), shorts.amounts()), run(&minutes, &oi, &grid, &tiers, 0.0, false));
+    }
+
+    #[test]
+    fn heatmap_rows_hold_whole_grid_rows() {
+        let grid = Grid { low: 0.0, step: 1.0, n: 1000 };
+        let rows = Rows::over(&grid, 100.0, 599.5);
+        assert_eq!(rows, Rows { first: 100, per: 3, n: 167 });
+        let mut side = Side::new(grid.n);
+        (0..grid.n).for_each(|r| side.add(r, 1.0 / grid.mid(r)));
+        let mut column = vec![0.0; rows.n];
+        rows.fold(&side, &grid, &mut column);
+        assert!(column.iter().all(|v| (v - 3.0).abs() < 1e-9), "a dollar in every grid row is three in every row");
+        // A grid that ends inside the last row is read to its end alone.
+        let rows = Rows::over(&grid, 0.0, 999.0);
+        rows.fold(&side, &grid, &mut vec![0.0; rows.n]);
+    }
+
+    #[test]
+    fn heatmap_candles_and_bytes() {
+        let minutes = [minute(0, 1.0, 2.0), minute(60_000, 0.5, 3.0), minute(240_000, 4.0, 5.0)];
+        assert_eq!(candles(&minutes, 0, 120_000, 3), [Some([1.0, 3.0, 0.5, 3.0]), None, Some([4.0, 5.0, 4.0, 5.0])]);
+        assert_eq!(pack(&[0.0, 25.0, 100.0], 100.0), [0, 128, 255]);
+        assert_eq!(pack(&[0.0], 0.0), [0]);
+    }
+
+    #[test]
     fn new_contracts_open_where_the_volume_was() {
         let grid = Grid { low: 0.0, step: 1.0, n: 400 };
-        let minutes = [Minute { t: 60_000, high: 100.0, low: 100.0, vwap: 100.0, volume: 3.0 }, Minute { t: 120_000, high: 200.0, low: 200.0, vwap: 200.0, volume: 1.0 }];
+        let minutes = [Minute { volume: 3.0, ..minute(60_000, 100.0, 100.0) }, minute(120_000, 200.0, 200.0)];
         // Five-minute readings: the rise of 4 between them spread by volume.
         let (longs, _) = run(&minutes, &[(0, 0.0), (300_000, 4.0)], &grid, &[(10.0, 1.0)], 0.0, false);
         assert_eq!((longs[90], longs[180]), (3.0, 1.0));

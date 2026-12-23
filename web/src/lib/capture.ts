@@ -45,13 +45,40 @@ export interface CaptureTitle {
   mark?: { x: number; y: number };
 }
 
+/** A picture and how many of its pixels stand for one of CSS. */
+export interface Shot {
+  picture: ImageBitmap;
+  px: number;
+}
+
+/** No sharper than this, however small the panel: a phone's would be thousands of pixels tall. */
+const MAX_PX = 6;
+
+/** A panel the page draws itself (no engine), drawn again as wide as a chart's picture. */
+export function shoot(width: number, height: number, paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void): Promise<Shot> {
+  const px = Math.min(MAX_PX, Math.max(devicePixelRatio || 1, CAPTURE_WIDE / width));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(width * px);
+  canvas.height = Math.round(height * px);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Promise.reject(new Error('this browser will not draw the picture'));
+  ctx.scale(px, px);
+  paint(ctx, width, height);
+  return createImageBitmap(canvas).then((picture) => ({ picture, px }));
+}
+
 /**
  * Copy the chart in `slot`; `save` writes the file instead, as does a browser
  * that refuses the clipboard. `name` is what the file is called.
  */
 export function captureChart(slot: string, name: string, title: CaptureTitle, save = false): void {
+  copyPicture(call('capture', { id: slot, wide: CAPTURE_WIDE }), name, title, save);
+}
+
+/** The same for any picture: titled, signed, then copied or kept. */
+export function copyPicture(taken: Promise<Shot>, name: string, title: CaptureTitle, save = false): void {
   title = { ...title, by: title.by ?? (readPref(CAPTURE_NAME) === '1' ? username() : null) };
-  const picture = Promise.all([call('capture', { id: slot, wide: CAPTURE_WIDE, mark: false }), import('./capture-title')]).then(([shot, { titled }]) => titled(shot, title));
+  const picture = Promise.all([taken, import('./capture-title')]).then(([shot, { titled }]) => titled(shot, title));
   const failed = (e: unknown) => toast({ tone: 'warn', title: 'Picture not taken', body: errorText(e) });
   if (save || !canWrite()) {
     picture.then((blob) => keep(blob, name), failed);

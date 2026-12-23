@@ -257,7 +257,7 @@ function picture(card: HTMLElement, s: Listed): void {
         await ready;
         // At its own size: the picture is the chart pixel for pixel.
         // No tradoor mark: on tradoor's own page, on every card, it would only repeat.
-        const shot = await call('capture', { id: chart.id, wide: size.width * dpr, mark: false });
+        const shot = await call('capture', { id: chart.id, wide: size.width * dpr });
         canvas.width = shot.picture.width;
         canvas.height = shot.picture.height;
         canvas.getContext('2d')?.drawImage(shot.picture, 0, 0);

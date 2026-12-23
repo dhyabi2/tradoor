@@ -48,7 +48,7 @@ export interface Stack {
 export const exchangeOf = (venue: string): string => venue.split('-')[0] ?? venue;
 
 /** The map's venues summed by exchange, those in `off` left out, in the server's order. */
-export function byExchange(map: LiqMap, off: readonly string[] = []): Stack[] {
+export function byExchange(map: Pick<LiqMap, 'from' | 'venues' | 'long' | 'short'>, off: readonly string[] = []): Stack[] {
   const out: Stack[] = [];
   map.venues.forEach((v, i) => {
     const exchange = exchangeOf(v.id);
@@ -117,3 +117,9 @@ export function priceTicks(lo: number, hi: number, count: number): number[] {
 export const rowsFor = (width: number): number => Math.min(400, Math.max(40, Math.round(width / 4 / 20) * 20));
 
 export { liqCoin } from '../engine/liq-levels';
+
+/** Where the owl stands on a plot, as the engine places it on a chart (chart.rs `mark_at`): bottom left, where there is room. */
+export function markAt(width: number, height: number, pad: { left: number; right: number; top: number; bottom: number }): { x: number; y: number } | undefined {
+  const room = width - pad.left - pad.right >= 160 && height - pad.top - pad.bottom >= 110;
+  return room ? { x: pad.left + 12, y: height - pad.bottom - 12 - 34 } : undefined;
+}

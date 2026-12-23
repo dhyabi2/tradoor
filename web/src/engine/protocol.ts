@@ -312,7 +312,7 @@ export interface Calls {
   /** A picture of one chart as it stands, `wide` pixels across at most. */
   /** The chart drawn again `wide` across, and how many of its pixels make one of the page's. */
   /** `mark: false` leaves the tradoor mark out: for a page of tradoor's own, where it would only repeat. */
-  capture: { args: { id: string; wide: number; mark?: boolean }; result: { picture: ImageBitmap; px: number } };
+  capture: { args: { id: string; wide: number }; result: { picture: ImageBitmap; px: number } };
   /** Fetch a market's history before a chart asks for it. */
   prefetch: { args: { market: string; timeframe: string }; result: null };
   /** Each bar's lower-timeframe bars, for a backtest to read which of its high and low came first; null where not read. */

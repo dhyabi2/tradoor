@@ -240,6 +240,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/liquidations/{ticker}/live", get(liquidations::live))
         .route("/open-interest", get(open_interest::candles))
         .route("/liq-map", get(crate::liq_map::ladder))
+        .route("/liq-map/heat", get(crate::liq_map::heat))
         .route("/screener", get(crate::screener::rows))
         .route("/funding", get(crate::funding::candles))
         .route("/liquidation-history", get(liquidations::history))

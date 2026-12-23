@@ -1,6 +1,6 @@
 import { assertEquals } from 'jsr:@std/assert';
 import type { LiqMap } from './api.ts';
-import { byExchange, cumulative, liqCoin, niceTicks, priceRow, priceTicks, rowsFor } from './liq-map.ts';
+import { markAt, byExchange, cumulative, liqCoin, niceTicks, priceRow, priceTicks, rowsFor } from './liq-map.ts';
 
 const map = (): LiqMap => ({
   coin: 'BTC',
@@ -63,4 +63,10 @@ Deno.test('the coin behind a market', () => {
   assertEquals(liqCoin('1000PEPEUSDT'), '1000PEPE');
   assertEquals(liqCoin('BTC'), 'BTC');
   assertEquals(liqCoin('SOL-PERP'), 'SOL');
+});
+
+Deno.test('the owl stands at the plot’s bottom left, and not on one too small for it', () => {
+  const pad = { left: 70, right: 64, top: 12, bottom: 22 };
+  assertEquals(markAt(800, 400, pad), { x: 82, y: 332 });
+  assertEquals([markAt(290, 400, pad), markAt(800, 140, pad)], [undefined, undefined]);
 });

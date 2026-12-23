@@ -7,8 +7,9 @@
 // session is not carried: a link anyone could make must not sign a browser into
 // someone else's account; signed in there, a reader signs in again here.
 //
-// A plain script, read before the app: nothing of the app has asked for the
-// browser's id yet, which would make one of its own.
+// A plain script, run before the app: nothing of the app has asked for the
+// browser's id yet, which would make one of its own. Deferred scripts and
+// modules run in the page's order, so its tag stays above theirs.
 'use strict';
 (() => {
   const HOME = 'tradoorterminal.com';

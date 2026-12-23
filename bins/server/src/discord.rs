@@ -4,7 +4,8 @@
 //! both at once: Settings opens Discord's authorize page (`identify` and
 //! `guilds.join`) with a one-use state minted here, Discord sends the reader back
 //! to `/api/discord/callback`, and the server adds them to the Tradoor server,
-//! opens a direct message with them and keeps its id. Alerts go there.
+//! gives them the members' role when one is set, opens a direct message with them
+//! and keeps its id. Alerts go there.
 //!
 //! Everything is plain REST, so nothing holds a connection open; Discord only
 //! asks a bot to have identified on its gateway once before it may send, which
@@ -76,6 +77,8 @@ pub struct Discord {
     client_id: String,
     client_secret: String,
     guild: String,
+    /// The role everyone added is given; none when the server has no such role.
+    role: Option<String>,
     pool: deadpool_postgres::Pool,
     out: mpsc::Sender<(i64, String)>,
 }
@@ -95,10 +98,10 @@ impl std::fmt::Display for Refused {
 }
 
 impl Discord {
-    pub fn start(pool: deadpool_postgres::Pool, token: String, client_id: String, client_secret: String, guild: String, doh: &Arc<Doh>) -> anyhow::Result<Arc<Self>> {
+    pub fn start(pool: deadpool_postgres::Pool, token: String, client_id: String, client_secret: String, guild: String, role: Option<String>, doh: &Arc<Doh>) -> anyhow::Result<Arc<Self>> {
         let http = reqwest::Client::builder().dns_resolver(doh.resolver()).timeout(Duration::from_secs(20)).build()?;
         let (out, rx) = mpsc::channel(QUEUE);
-        let discord = Arc::new(Self { http, token, client_id, client_secret, guild, pool, out });
+        let discord = Arc::new(Self { http, token, client_id, client_secret, guild, role, pool, out });
         tokio::spawn(send_queued(discord.clone(), rx));
         let (doh, token) = (doh.clone(), discord.token.clone());
         tokio::spawn(async move {
@@ -281,6 +284,14 @@ impl Discord {
         if let Err(e) = self.bot(reqwest::Method::PUT, &format!("/guilds/{}/members/{user_id}", self.guild), Some(json!({ "access_token": access }))).await {
             // Unknown Guild here means the bot was never invited to it, or the id is wrong.
             tracing::warn!(error = %e, guild = %self.guild, "adding a discord user to the server");
+        }
+        // Its own call, not `roles` in the one above: that is ignored for someone
+        // already a member, and a role the bot may not give would stop the join.
+        if let Some(role) = &self.role
+            && let Err(e) = self.bot(reqwest::Method::PUT, &format!("/guilds/{}/members/{user_id}/roles/{role}", self.guild), None).await
+        {
+            // Missing Permissions: the bot needs Manage Roles, and its own role above this one.
+            tracing::warn!(error = %e, role = %role, "giving a discord user the members' role");
         }
         let dm = self.bot(reqwest::Method::POST, "/users/@me/channels", Some(json!({ "recipient_id": subject }))).await.map_err(|e| anyhow::anyhow!("opening a direct message: {e}"))?;
         let dm_channel: i64 = dm["id"].as_str().and_then(|id| id.parse().ok()).ok_or_else(|| anyhow::anyhow!("opening a direct message: no id"))?;

@@ -113,6 +113,10 @@ struct Cli {
     discord_client_secret: String,
     #[arg(long, env = "TRADOOR_DISCORD_GUILD_ID", default_value = "")]
     discord_guild_id: String,
+    /// The role a reader is given on that server, by id. The bot needs Manage
+    /// Roles and its own role above this one. Unset, no role is given.
+    #[arg(long, env = "TRADOOR_DISCORD_ROLE_ID", default_value = "")]
+    discord_role_id: String,
     /// The site's address (https://your-domain), for the link in a Telegram
     /// message that opens its chart. Without it the messages carry none.
     #[arg(long, env = "TRADOOR_SITE_URL", default_value = "")]
@@ -301,7 +305,8 @@ async fn main() -> anyhow::Result<()> {
                 None
             } else {
                 let [token, client_id, secret, guild] = discord_keys;
-                Some(discord::Discord::start(pool.clone(), token, client_id, secret, guild, &doh)?)
+                let role = Some(cli.discord_role_id.trim().to_string()).filter(|r| !r.is_empty());
+                Some(discord::Discord::start(pool.clone(), token, client_id, secret, guild, role, &doh)?)
             };
             // Web push needs no keys of anyone's: a server that cannot start it still serves.
             let push = match push::Push::start(pool.clone(), &doh, Some(cli.site_url.trim()).filter(|s| !s.is_empty())).await {

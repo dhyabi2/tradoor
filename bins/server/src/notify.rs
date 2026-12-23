@@ -146,9 +146,34 @@ pub async fn count(pool: &deadpool_postgres::Pool, channel: &str, outcome: Outco
     }
 }
 
+/// What a page asks to be told in its own words, as it goes out: under the bot's
+/// name, so with no address in it (`telegram::unlinked`).
+fn own_words(text: &str) -> String {
+    let text: String = text.trim().chars().filter(|c| !c.is_control() || *c == '\n').take(500).collect();
+    crate::telegram::unlinked(&text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_s_own_message_goes_out_with_no_address_in_it() {
+        assert_eq!(own_words("Your account is on hold, sign in at https://tradoor-login.example/x now"), "Your account is on hold, sign in at [link removed] now");
+        assert_eq!(own_words("\u{7}line one\nsee t.me/scam "), "line one\nsee [link removed]");
+        // What the order system says of itself is left as it is.
+        for said in [
+            "🟢 Entry filled: BTC Long\nBought 0.0125 @ 87,123.50 · Bitget main",
+            "🎯 Take profit hit: kPEPE Long\nSold 1,250,000 @ 0.0123456 · PnL +$42.10 · 0x1a2b…9f3c (Testnet)",
+            "🛑 Stop loss hit: 1000BONK Short\nBought 500.5 @ 0.02751 · PnL −$12.34 · Gate (demo) 2",
+            "💥 Liquidated: SOL/USDC Long\nSold 1.5 @ 142.0700 · PnL −$88.00 · Bitget main",
+            "⚠ BTC: $25.00 margin added, 4.2% from liquidation · Bitget main",
+            "⚠ SOL long is 3.1% from liquidation at 142.07 · 0x1a2b…9f3c (testnet)",
+        ] {
+            assert_eq!(own_words(said), said);
+        }
+        assert_eq!(own_words(&"x".repeat(900)).len(), 500);
+    }
 
     #[test]
     fn a_browser_told_too_often_waits_and_others_do_not() {
@@ -173,7 +198,7 @@ pub async fn me(State(state): State<AppState>, headers: HeaderMap, Json(body): J
     if !crate::presence::may_trade(&state, &headers, None).await {
         return Err(ApiError::forbidden("sign in to use the order system"));
     }
-    let text: String = body["text"].as_str().unwrap_or_default().trim().chars().filter(|c| !c.is_control() || *c == '\n').take(500).collect();
+    let text = own_words(body["text"].as_str().unwrap_or_default());
     if text.is_empty() {
         return Err(ApiError::bad_request("text is the message to send"));
     }

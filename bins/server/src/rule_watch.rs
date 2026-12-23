@@ -632,7 +632,7 @@ async fn run(pool: deadpool_postgres::Pool, http: reqwest::Client, catalog: Arc<
                             tracing::info!(alert = id, market = %market, timeframe = name, "rule alert fired");
                             told.entry(a.owner.clone()).or_default().push(telegram::RuleFired {
                                 market: market.clone(),
-                                title: a.script.as_ref().map_or_else(|| alerts::rule_title(Some(&a.rule)).unwrap_or_default(), |s| s.name.clone()),
+                                title: alerts::told_title(Some(&a.rule), a.script.as_ref().map(|s| s.name.as_str())).unwrap_or_default(),
                                 timeframe: name.to_string(),
                                 close: last.close,
                                 message: telegram::joined(text.as_deref(), row.get::<_, Option<String>>(4).as_deref()),

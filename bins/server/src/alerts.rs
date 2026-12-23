@@ -58,6 +58,12 @@ pub fn rule_title(rule: Option<&str>) -> Option<String> {
     rule.and_then(|r| Rule::parse(r).ok()).map(|r| r.describe())
 }
 
+/// The title a message about an alert carries: its rule's, or its script's name —
+/// the reader's own words, so with no address in them.
+pub fn told_title(rule: Option<&str>, script: Option<&str>) -> Option<String> {
+    rule_title(rule).or_else(|| script.map(crate::telegram::unlinked))
+}
+
 /// An alert row's title: its rule's, or its script's name.
 pub fn title_of(r: &tokio_postgres::Row) -> Option<String> {
     rule_title(r.get::<_, Option<String>>(11).as_deref()).or_else(|| r.get(16))
@@ -840,6 +846,13 @@ async fn admin_list(State(state): State<AppState>, headers: HeaderMap, condition
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_names_a_script_with_no_address_in_its_name() {
+        assert_eq!(told_title(None, Some("Claim at tradoor-bonus.example")).as_deref(), Some("Claim at [link removed]"));
+        assert_eq!(told_title(Some(""), Some("EMA 9/21 cross v1.2")).as_deref(), Some("EMA 9/21 cross v1.2"), "no rule: the script's");
+        assert_eq!(told_title(None, None), None);
+    }
 
     #[test]
     fn a_level_set_above_the_price_rises_to_it_and_one_below_falls() {

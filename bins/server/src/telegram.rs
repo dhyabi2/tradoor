@@ -697,7 +697,7 @@ pub async fn notify_fired(notify: Option<&Arc<crate::notify::Notifier>>, owner: 
     let Some(notify) = notify else { return };
     let (market, condition): (String, String) = (market.to_string(), alert.get(2));
     if crate::alerts::on_close(&condition) {
-        let title = crate::alerts::title_of(alert).unwrap_or_else(|| "Indicator alert".into());
+        let title = crate::alerts::told_title(alert.get(11), alert.get(16)).unwrap_or_else(|| "Indicator alert".into());
         let timeframe = alert.get::<_, Option<String>>(12).unwrap_or_default();
         let note = joined(text, alert.get::<_, Option<String>>(4).as_deref());
         notify.send_to_owner(owner, |offset| rule_text(&market, &title, &timeframe, value, note.as_deref(), at, offset)).await;
